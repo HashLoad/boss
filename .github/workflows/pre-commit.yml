@@ -15,5 +15,5 @@ jobs:
       - uses: jdx/mise-action@v5.6.0
       - uses: actions/setup-python@v7
         with:
-          python-version: "3.11.4"
+          python-version: "3.11"
       - uses: pre-commit/action@v3.0.1
