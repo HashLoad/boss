@@ -2,6 +2,11 @@
 #define BossVersion "{%VERSION|0.0.1}"
 #define BossPublisher "Hashload"
 #define BossURL "https://github.com/hashload/boss"
+#if GetEnv("BIN_DIR") != ""
+  #define BinDir GetEnv("BIN_DIR")
+#else
+  #define BinDir "boss.exe"
+#endif
 
 [Setup]
 
@@ -74,7 +79,7 @@ end;
 Name: "{app}"; Permissions: everyone-full
 
 [Files]
-Source: "{%BIN_DIR|boss.exe}"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#BinDir}"; DestDir: "{app}"; Flags: ignoreversion
 
 [Registry]
 Root: HKLM; Subkey: "SYSTEM\CurrentControlSet\Control\Session Manager\Environment"; ValueType: expandsz; ValueName: "Path"; ValueData: "{olddata};{app}"; Check: NeedsAddPath('{app}')
