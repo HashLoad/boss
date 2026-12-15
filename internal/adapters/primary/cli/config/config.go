@@ -15,6 +15,7 @@ func RegisterConfigCommand(root *cobra.Command) {
 	}
 
 	root.AddCommand(configCmd)
+	aliasCmd(configCmd)
 	delphiCmd(configCmd)
 	registryGitCmd(configCmd)
 	RegisterCmd(configCmd)
