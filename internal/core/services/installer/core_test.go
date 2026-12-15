@@ -5,11 +5,16 @@ import (
 	"bytes"
 	"errors"
 	"os"
+	"strings"
 	"testing"
+	"time"
 
+	goGit "github.com/go-git/go-git/v5"
 	"github.com/go-git/go-git/v5/plumbing"
+	"github.com/go-git/go-git/v5/plumbing/object"
 	"github.com/hashload/boss/internal/core/domain"
 	"github.com/hashload/boss/internal/core/services/tracker"
+	"github.com/hashload/boss/pkg/env"
 	"github.com/hashload/boss/pkg/msg"
 	"github.com/pterm/pterm"
 )
@@ -237,5 +242,160 @@ func TestDoInstall_Quiet_NoDependencies(t *testing.T) {
 	}
 	if !bytes.Contains(buf.Bytes(), []byte("No dependencies to install")) {
 		t.Errorf("Expected summary to mention no dependencies, got %q", buf.String())
+	}
+}
+
+// newLockedInstallContext builds an installContext with the given dependency
+// locked at lockedVersion, optionally marked as explicitly requested.
+func newLockedInstallContext(dep domain.Dependency, lockedVersion string, explicit bool) *installContext {
+	requestedDeps := make(map[string]bool)
+	if explicit {
+		requestedDeps[strings.ToLower(dep.Name())] = true
+	}
+	return &installContext{
+		config:           env.GlobalConfiguration(),
+		useLockedVersion: true,
+		rootLocked: &domain.PackageLock{
+			Installed: map[string]domain.LockedDependency{
+				dep.GetKey(): {Name: dep.Name(), Version: lockedVersion},
+			},
+		},
+		requestedDeps: requestedDeps,
+	}
+}
+
+func TestShouldSkipDependency_ExplicitlyRequestedVersionWins(t *testing.T) {
+	tests := []struct {
+		name         string
+		requestedVer string
+		installedVer string
+		explicit     bool
+		wantSkip     bool
+	}{
+		// Issue #82: asking for an older version than the installed one must
+		// reinstall instead of silently keeping the installed (latest) one.
+		{
+			name:         "explicit downgrade is not skipped",
+			requestedVer: "1.0.0",
+			installedVer: "2.0.0",
+			explicit:     true,
+			wantSkip:     false,
+		},
+		{
+			name:         "non-requested newer installed is skipped",
+			requestedVer: "1.0.0",
+			installedVer: "2.0.0",
+			explicit:     false,
+			wantSkip:     true,
+		},
+		{
+			name:         "explicit same version is skipped",
+			requestedVer: "2.0.0",
+			installedVer: "2.0.0",
+			explicit:     true,
+			wantSkip:     true,
+		},
+		{
+			name:         "explicit upgrade is not skipped",
+			requestedVer: "2.0.0",
+			installedVer: "1.0.0",
+			explicit:     true,
+			wantSkip:     false,
+		},
+		{
+			name:         "non-requested upgrade is not skipped",
+			requestedVer: "2.0.0",
+			installedVer: "1.0.0",
+			explicit:     false,
+			wantSkip:     false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dep := domain.ParseDependency("github.com/hashload/horse", tt.requestedVer)
+			ctx := newLockedInstallContext(dep, tt.installedVer, tt.explicit)
+			// shouldSkipDependency looks the installed entry up by URL.
+			ctx.rootLocked.Installed[strings.ToLower(dep.GetURL())] = domain.LockedDependency{
+				Name:    dep.Name(),
+				Version: tt.installedVer,
+			}
+
+			if got := ctx.shouldSkipDependency(dep); got != tt.wantSkip {
+				t.Errorf("shouldSkipDependency() = %v, want %v", got, tt.wantSkip)
+			}
+		})
+	}
+}
+
+// newTestRepoWithTags creates a throwaway on-disk git repository with a
+// single commit tagged with each of the given tag names.
+func newTestRepoWithTags(t *testing.T, tags ...string) *goGit.Repository {
+	t.Helper()
+
+	repo, err := goGit.PlainInit(t.TempDir(), false)
+	if err != nil {
+		t.Fatalf("Failed to create repo: %v", err)
+	}
+
+	wt, err := repo.Worktree()
+	if err != nil {
+		t.Fatalf("Failed to get worktree: %v", err)
+	}
+
+	file, err := wt.Filesystem.Create("README.md")
+	if err != nil {
+		t.Fatalf("Failed to create file: %v", err)
+	}
+	if _, writeErr := file.Write([]byte("test")); writeErr != nil {
+		t.Fatalf("Failed to write file: %v", writeErr)
+	}
+	if closeErr := file.Close(); closeErr != nil {
+		t.Fatalf("Failed to close file: %v", closeErr)
+	}
+	if _, addErr := wt.Add("README.md"); addErr != nil {
+		t.Fatalf("Failed to add file: %v", addErr)
+	}
+
+	commit, err := wt.Commit("initial commit", &goGit.CommitOptions{
+		Author: &object.Signature{Name: "test", Email: "test@example.com", When: time.Now()},
+	})
+	if err != nil {
+		t.Fatalf("Failed to commit: %v", err)
+	}
+
+	for _, tag := range tags {
+		if _, err := repo.CreateTag(tag, commit, nil); err != nil {
+			t.Fatalf("Failed to create tag %q: %v", tag, err)
+		}
+	}
+
+	return repo
+}
+
+func TestGetVersion_ExplicitlyRequestedVersionWins(t *testing.T) {
+	repo := newTestRepoWithTags(t, "1.0.0", "2.0.0")
+	dep := domain.ParseDependency("github.com/hashload/horse", "1.0.0")
+
+	// Explicitly requested 1.0.0 with 2.0.0 locked: must resolve 1.0.0,
+	// not the locked (latest) version (issue #82).
+	ctx := newLockedInstallContext(dep, "2.0.0", true)
+	ref := ctx.getVersion(dep, repo)
+	if ref == nil {
+		t.Fatal("getVersion() = nil, want tag 1.0.0")
+	}
+	if got := ref.Name().Short(); got != "1.0.0" {
+		t.Errorf("getVersion() = %q, want %q", got, "1.0.0")
+	}
+
+	// Same lock, but the dependency was NOT explicitly requested (transitive):
+	// the locked version still wins.
+	ctx = newLockedInstallContext(dep, "2.0.0", false)
+	ref = ctx.getVersion(dep, repo)
+	if ref == nil {
+		t.Fatal("getVersion() = nil, want tag 2.0.0")
+	}
+	if got := ref.Name().Short(); got != "2.0.0" {
+		t.Errorf("getVersion() = %q, want %q", got, "2.0.0")
 	}
 }

@@ -525,6 +525,13 @@ func (ic *installContext) reportInstallResult(depName, warning string) {
 	}
 }
 
+// isExplicitlyRequested reports whether dep was named on the command line
+// (e.g. `boss install <dep>@<version>`) instead of being pulled in as a
+// transitive dependency.
+func (ic *installContext) isExplicitlyRequested(dep domain.Dependency) bool {
+	return ic.requestedDeps[strings.ToLower(dep.Name())]
+}
+
 func (ic *installContext) shouldSkipDependency(dep domain.Dependency) bool {
 	if utils.Contains(ic.options.ForceUpdate, dep.Repository) ||
 		utils.Contains(ic.options.ForceUpdate, dep.Name()) ||
@@ -559,6 +566,13 @@ func (ic *installContext) shouldSkipDependency(dep domain.Dependency) bool {
 			msg.Warn("  " + warnMsg)
 		}
 		ic.addWarning(fmt.Sprintf("%s: %s", dep.Name(), warnMsg))
+		return false
+	}
+
+	// An explicitly requested version wins over the lock (issue #82): when
+	// the user asked for a different version than the installed one — e.g. a
+	// downgrade — reinstall instead of skipping.
+	if ic.isExplicitlyRequested(dep) && !installedVersion.Equal(requiredVersion) {
 		return false
 	}
 
@@ -654,8 +668,12 @@ func (ic *installContext) getVersion(
 	if ic.useLockedVersion {
 		lockedDependency := ic.rootLocked.GetInstalled(dep)
 
+		// An explicitly requested version wins over the lock (issue #82):
+		// install the requested version, not the locked one. Transitive
+		// (non-requested) dependencies still prefer the locked version.
 		if tag := git.GetByTag(repository, lockedDependency.Version); tag != nil &&
-			lockedDependency.Version != dep.GetVersion() {
+			lockedDependency.Version != dep.GetVersion() &&
+			!ic.isExplicitlyRequested(dep) {
 			return tag
 		}
 	}
