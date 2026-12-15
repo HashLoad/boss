@@ -131,7 +131,16 @@ func moveBptIdentifier() {
 // initializeDelphiVersion initializes the delphi version.
 func initializeDelphiVersion() {
 	if len(env.GlobalConfiguration().DelphiPath) != 0 {
-		return
+		// A stored path that no longer exists (or is not a directory) is
+		// corrupt — e.g. two paths concatenated by a broken detection —
+		// and breaks version detection and the compiler path downstream.
+		// Clear it so detection runs again instead of trusting it.
+		if info, err := os.Stat(env.GlobalConfiguration().DelphiPath); err != nil || !info.IsDir() {
+			env.GlobalConfiguration().DelphiPath = ""
+			env.GlobalConfiguration().SaveConfiguration()
+		} else {
+			return
+		}
 	}
 	dcc32DirByCmd := dcc32.GetDcc32DirByCmd()
 	if len(dcc32DirByCmd) != 0 {
