@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 
 	"github.com/hashload/boss/pkg/pkgmanager"
 
@@ -41,6 +42,8 @@ type installContext struct {
 	modulesDir       string
 	options          InstallOptions
 	warnings         []string
+	installed        int
+	skipped          int
 	depManager       *DependencyManager
 	requestedDeps    map[string]bool // Track which dependencies were explicitly requested
 }
@@ -77,28 +80,30 @@ func newInstallContext(config env.ConfigProvider, pkg *domain.Package, options I
 
 // DoInstall performs the installation of dependencies.
 func DoInstall(config env.ConfigProvider, options InstallOptions, pkg *domain.Package) error {
+	quiet := options.Quiet
+	start := time.Now()
+	if quiet {
+		// Quiet mode lasts for the whole run: no progress tracker and no
+		// intermediate output, only errors and the final summary.
+		msg.SetQuietMode(true)
+		defer msg.SetQuietMode(false)
+	}
+
 	msg.Info("🔍 Analyzing dependencies...\n")
 
 	deps := collectDependenciesToInstall(pkg, options.Args)
 
 	if len(deps) == 0 {
-		msg.Info("📄 No dependencies to install")
+		reportNoDependencies(quiet)
 		return nil
 	}
 
-	var progress *ProgressTracker
-	if msg.IsDebugMode() {
-		progress = &ProgressTracker{
-			Tracker: tracker.NewNull[DependencyStatus](),
-		}
-	} else {
-		progress = NewProgressTracker(deps)
-	}
+	progress := newInstallProgressTracker(deps, quiet)
 	installContext := newInstallContext(config, pkg, options, progress)
 
 	msg.Info("✨ Installing %d dependencies:\n", len(deps))
 
-	if !msg.IsDebugMode() {
+	if !quiet && !msg.IsDebugMode() {
 		if err := progress.Start(); err != nil {
 			msg.Warn("⚠️ Could not start progress tracker: %s", err)
 		} else {
@@ -115,7 +120,48 @@ func DoInstall(config env.ConfigProvider, options InstallOptions, pkg *domain.Pa
 		return fmt.Errorf("❌ Installation failed: %w", err)
 	}
 
-	msg.SetQuietMode(false)
+	return finishInstall(installContext, pkg, options, dependencies, progress, quiet, start)
+}
+
+// reportNoDependencies reports that there is nothing to install.
+func reportNoDependencies(quiet bool) {
+	if quiet {
+		msg.SetQuietMode(false)
+		msg.Success("✅ No dependencies to install")
+	} else {
+		msg.Info("📄 No dependencies to install")
+	}
+}
+
+// newInstallProgressTracker selects the progress tracker for the run:
+// no tracker in quiet or debug mode, the live tracker otherwise.
+func newInstallProgressTracker(deps []domain.Dependency, quiet bool) *ProgressTracker {
+	switch {
+	case quiet:
+		// Quiet wins over the progress output: no tracker, no per-dependency lines.
+		return &ProgressTracker{Tracker: tracker.NewNull[DependencyStatus]()}
+	case msg.IsDebugMode():
+		return &ProgressTracker{Tracker: tracker.NewNull[DependencyStatus]()}
+	default:
+		return NewProgressTracker(deps)
+	}
+}
+
+// finishInstall wraps up a successful install: clean up the modules
+// directory, persist the package and lock files, update the library path,
+// build, and print the warnings and the final summary.
+func finishInstall(
+	ic *installContext,
+	pkg *domain.Package,
+	options InstallOptions,
+	dependencies []domain.Dependency,
+	progress *ProgressTracker,
+	quiet bool,
+	start time.Time,
+) error {
+	if !quiet {
+		msg.SetQuietMode(false)
+	}
 	msg.SetProgressTracker(nil)
 	progress.Stop()
 
@@ -125,35 +171,57 @@ func DoInstall(config env.ConfigProvider, options InstallOptions, pkg *domain.Pa
 		pkg.Lock.CleanRemoved(dependencies)
 	}
 	if err := pkgmanager.SavePackageCurrent(pkg); err != nil {
-		msg.Warn("⚠️ Failed to save package: %v", err)
+		ic.warnSave("package", err)
 	}
-	if err := installContext.lockSvc.Save(&pkg.Lock, env.GetCurrentDir()); err != nil {
-		msg.Warn("⚠️ Failed to save lock file: %v", err)
+	if err := ic.lockSvc.Save(&pkg.Lock, env.GetCurrentDir()); err != nil {
+		ic.warnSave("lock file", err)
 	}
 
 	librarypath.UpdateLibraryPath(pkg)
 
 	compiler.Build(pkg, options.Compiler, options.Platform)
 	if err := pkgmanager.SavePackageCurrent(pkg); err != nil {
-		msg.Warn("⚠️ Failed to save package: %v", err)
+		ic.warnSave("package", err)
 	}
-	if err := installContext.lockSvc.Save(&pkg.Lock, env.GetCurrentDir()); err != nil {
-		msg.Warn("⚠️ Failed to save lock file: %v", err)
+	if err := ic.lockSvc.Save(&pkg.Lock, env.GetCurrentDir()); err != nil {
+		ic.warnSave("lock file", err)
 	}
 
-	if len(installContext.warnings) > 0 {
+	if quiet {
+		// Quiet mode is turned off only now, so the warnings and the final
+		// summary are the only output of the whole run.
+		msg.SetQuietMode(false)
+	}
+
+	if len(ic.warnings) > 0 {
 		msg.Warn("⚠️ Installation Warnings:")
-		for _, warning := range installContext.warnings {
+		for _, warning := range ic.warnings {
 			msg.Warn("   - %s", warning)
 		}
 	}
 
-	msg.Success("✅ Installation completed successfully!")
+	if quiet {
+		msg.Success("✅ Installation completed: %d installed, %d skipped in %s",
+			ic.installed, ic.skipped, time.Since(start).Round(time.Millisecond))
+	} else {
+		msg.Success("✅ Installation completed successfully!")
+	}
 	return nil
 }
 
 func (ic *installContext) addWarning(warning string) {
 	ic.warnings = append(ic.warnings, warning)
+}
+
+// warnSave reports a failure to save the package or lock file: it is printed
+// immediately, unless quiet mode is on, in which case it is accumulated and
+// shown in the final summary instead of being silently dropped.
+func (ic *installContext) warnSave(what string, err error) {
+	if ic.options.Quiet {
+		ic.addWarning(fmt.Sprintf("Failed to save %s: %v", what, err))
+		return
+	}
+	msg.Warn("⚠️ Failed to save %s: %v", what, err)
 }
 
 // collectDependenciesToInstall collects dependencies to install based on args filter.
@@ -460,7 +528,16 @@ func (ic *installContext) checkIfUpToDate(
 	currentRef := head.Name()
 	needsUpdate := ic.lockSvc.NeedUpdate(ic.rootLocked, dep, referenceName.Short(), ic.modulesDir)
 
-	if !needsUpdate && status.IsClean() && referenceName == currentRef {
+	// Files outside mainsrc are pruned after install (issue #150), so git
+	// reports them as deleted; those deletions alone must not force a
+	// reinstall on every run.
+	if !needsUpdate && referenceName == currentRef && git.IsCleanIgnoringPrunedFiles(status, dep) {
+		// A module installed before the mainsrc filter (or whose mainsrc
+		// changed) may still carry extra folders: prune them now and
+		// refresh the lock hash so the next check sees the pruned tree.
+		if git.PruneToMainSrc(dep) {
+			ic.lockSvc.AddDependency(ic.rootLocked, dep, referenceName.Short(), ic.modulesDir)
+		}
 		ic.reportSkipped(depName, consts.StatusMsgUpToDate)
 		return true, nil
 	}
@@ -507,6 +584,7 @@ func (ic *installContext) reportStatus(depName, progressStatus, infoPrefix strin
 }
 
 func (ic *installContext) reportSkipped(depName, reason string) {
+	ic.skipped++
 	if ic.progress.IsEnabled() {
 		ic.progress.SetSkipped(depName, reason)
 	} else {
@@ -515,6 +593,7 @@ func (ic *installContext) reportSkipped(depName, reason string) {
 }
 
 func (ic *installContext) reportInstallResult(depName, warning string) {
+	ic.installed++
 	//nolint:nestif // Complex warning handling
 	if warning != "" {
 		if ic.progress.IsEnabled() {
@@ -549,7 +628,7 @@ func (ic *installContext) shouldSkipDependency(dep domain.Dependency) bool {
 	}
 
 	depv := strings.NewReplacer("^", "", "~", "").Replace(dep.GetVersion())
-	requiredVersion, err := semver.NewVersion(depv)
+	requiredVersion, err := semver.NewVersion(domain.NormalizeFourPartVersion(depv))
 	if err != nil {
 		warnMsg := fmt.Sprintf("Error '%s' on get required version. Updating...", err)
 		if !ic.progress.IsEnabled() {
@@ -559,7 +638,7 @@ func (ic *installContext) shouldSkipDependency(dep domain.Dependency) bool {
 		return false
 	}
 
-	installedVersion, err := semver.NewVersion(installed.Version)
+	installedVersion, err := semver.NewVersion(domain.NormalizeFourPartVersion(installed.Version))
 	if err != nil {
 		warnMsg := fmt.Sprintf("Error '%s' on get installed version. Updating...", err)
 		if !ic.progress.IsEnabled() {
@@ -614,8 +693,6 @@ func (ic *installContext) checkoutAndUpdate(
 	}
 	err := git.Checkout(ic.config, dep, referenceName)
 
-	ic.lockSvc.AddDependency(ic.rootLocked, dep, referenceName.Short(), ic.modulesDir)
-
 	if err != nil {
 		return err
 	}
@@ -645,6 +722,13 @@ func (ic *installContext) checkoutAndUpdate(
 			msg.Debug("Failed to normalize line endings for %s: %v", dep.Name(), err)
 		}
 	}
+
+	// Keep only mainsrc (plus boss.json) in the module directory (issue #150).
+	git.PruneToMainSrc(dep)
+
+	// Record the lock hash over the final tree, after the pull and the
+	// prune above, so the next run does not see a hash mismatch.
+	ic.lockSvc.AddDependency(ic.rootLocked, dep, referenceName.Short(), ic.modulesDir)
 
 	return nil
 }
@@ -699,7 +783,10 @@ func (ic *installContext) getVersionSemantic(
 	for _, versionRef := range versions {
 		short := versionRef.Name().Short()
 		withoutPrefix := domain.StripVersionPrefix(short)
-		newVersion, err := semver.NewVersion(withoutPrefix)
+		// Four-part tags (Major.Minor.Patch.Build, as used by Delphi/Lazarus
+		// versioning) are compared as their three-part base; the original
+		// reference is kept so the exact tagged commit is checked out.
+		newVersion, err := semver.NewVersion(domain.NormalizeFourPartVersion(withoutPrefix))
 		if err != nil {
 			continue
 		}
@@ -714,7 +801,10 @@ func (ic *installContext) getVersionSemantic(
 				bestVersion = newVersion
 				bestReference = versionRef
 			} else if bestVersion.Equal(newVersion) {
-				if strings.HasPrefix(short, "v") && !strings.HasPrefix(bestReference.Name().Short(), "v") {
+				// Prefer the tag with the higher Build number, e.g. v0.1.0.1 over v0.1.0.
+				if domain.FourPartBuildNumber(short) > domain.FourPartBuildNumber(bestReference.Name().Short()) {
+					bestReference = versionRef
+				} else if strings.HasPrefix(short, "v") && !strings.HasPrefix(bestReference.Name().Short(), "v") {
 					bestReference = versionRef
 				}
 			}
