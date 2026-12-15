@@ -36,7 +36,11 @@ func EnsureCleanModulesDir(dependencies []domain.Dependency, lock domain.Package
 	}
 	dependenciesNames := domain.GetDependenciesNames(dependencies)
 	for _, info := range fileInfos {
-		if !info.IsDir() {
+		// Only stray regular files are removed here. A symlink (how local
+		// folder dependencies are linked under modules/) is not a regular
+		// file: removing it is the cleanAll branch's job below, which
+		// removes the link itself, never its target.
+		if info.Type().IsRegular() {
 			err = os.Remove(info.Name())
 			if err != nil {
 				msg.Debug("Failed to remove file %s: %v", info.Name(), err)

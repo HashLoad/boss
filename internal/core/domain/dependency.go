@@ -5,6 +5,8 @@ import (
 	"crypto/md5"
 	"encoding/hex"
 	"io"
+	"path"
+	"path/filepath"
 	"regexp"
 	"strings"
 
@@ -28,6 +30,43 @@ type Dependency struct {
 	Repository string
 	version    string
 	UseSSH     bool
+}
+
+// IsLocalPath reports whether s looks like a filesystem path to a local
+// folder rather than a repository name: it starts with "./", "../", "/" or
+// "\", is exactly "." or "..", or is a Windows drive-letter/UNC path.
+// A bare name such as "horse" or "owner/repo" is not a local path.
+func IsLocalPath(s string) bool {
+	switch {
+	case s == "." || s == "..":
+		return true
+	case strings.HasPrefix(s, "./") || strings.HasPrefix(s, "../") ||
+		strings.HasPrefix(s, "/") || strings.HasPrefix(s, `\`):
+		return true
+	case len(s) >= 3 && s[1] == ':' && (s[2] == '/' || s[2] == '\\') &&
+		((s[0] >= 'a' && s[0] <= 'z') || (s[0] >= 'A' && s[0] <= 'Z')):
+		return true
+	default:
+		return false
+	}
+}
+
+// IsLocal reports whether the dependency comes from a local folder
+// (see IsLocalPath) instead of a remote repository.
+func (p *Dependency) IsLocal() bool {
+	return IsLocalPath(p.Repository)
+}
+
+// LocalPath resolves a local dependency to the absolute path of its folder.
+// Relative paths resolve against the project directory (the current working
+// directory); absolute paths are only cleaned. Callers must check IsLocal
+// first: for a remote dependency the result is meaningless.
+func (p *Dependency) LocalPath() string {
+	repo := filepath.FromSlash(p.Repository)
+	if filepath.IsAbs(repo) {
+		return filepath.Clean(repo)
+	}
+	return filepath.Join(env.GetCurrentDir(), repo)
 }
 
 // HashName returns the MD5 hash of the repository name.
@@ -124,7 +163,24 @@ func GetDependenciesNames(deps []Dependency) []string {
 }
 
 // Name returns the unique, collision-free name of the dependency based on its repository URL.
+// For a local folder dependency it is the folder's own name, so the folder is
+// linked under modules/<name> just like a cloned repository. A path that
+// carries no folder name itself (".", "..", "../..") resolves against the
+// project directory: `boss install ../` in sample/ names the module after
+// the parent folder.
 func (p *Dependency) Name() string {
+	if p.IsLocal() {
+		base := path.Base(strings.ReplaceAll(filepath.ToSlash(p.Repository), "\\", "/"))
+		if base == "." || base == ".." || base == "/" || base == "" {
+			resolved := filepath.Base(p.LocalPath())
+			if resolved != "." && resolved != ".." && resolved != "/" && resolved != "" {
+				return resolved
+			}
+			return "local"
+		}
+		return base
+	}
+
 	repo := p.Repository
 	// Trim protocol and credentials
 	repo = strings.TrimPrefix(repo, "https://")

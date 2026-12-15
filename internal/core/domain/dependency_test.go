@@ -1,6 +1,8 @@
 package domain_test
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/hashload/boss/internal/core/domain"
@@ -41,6 +43,21 @@ func TestDependency_Name(t *testing.T) {
 			name:       "simple name",
 			repository: "simple-repo",
 			expected:   "simple-repo",
+		},
+		{
+			name:       "local folder is named after the folder",
+			repository: "../mylib",
+			expected:   "mylib",
+		},
+		{
+			name:       "local folder with ./ prefix",
+			repository: "./libs/foo",
+			expected:   "foo",
+		},
+		{
+			name:       "absolute local folder",
+			repository: "/home/user/projects/mylib",
+			expected:   "mylib",
 		},
 	}
 
@@ -388,6 +405,110 @@ func TestDependency_SSHUrl(t *testing.T) {
 			result := dep.SSHUrl()
 			if result != tt.expected {
 				t.Errorf("SSHUrl() = %q, want %q", result, tt.expected)
+			}
+		})
+	}
+}
+
+func TestIsLocalPath(t *testing.T) {
+	tests := []struct {
+		name     string
+		input    string
+		expected bool
+	}{
+		{name: "parent folder", input: "../mylib", expected: true},
+		{name: "parent folder bare", input: "..", expected: true},
+		{name: "current folder", input: ".", expected: true},
+		{name: "current folder prefix", input: "./libs/foo", expected: true},
+		{name: "absolute path", input: "/home/user/mylib", expected: true},
+		{name: "windows drive path", input: `C:\libraries\mylib`, expected: true},
+		{name: "windows drive path forward slashes", input: "C:/libraries/mylib", expected: true},
+		{name: "simple name is not local", input: "horse", expected: false},
+		{name: "owner/repo is not local", input: "hashload/boss", expected: false},
+		{name: "full repository path is not local", input: "github.com/hashload/horse", expected: false},
+		{name: "https url is not local", input: "https://github.com/hashload/horse", expected: false},
+		{name: "ssh url is not local", input: "git@github.com:hashload/boss.git", expected: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := domain.IsLocalPath(tt.input); got != tt.expected {
+				t.Errorf("IsLocalPath(%q) = %v, want %v", tt.input, got, tt.expected)
+			}
+			dep := domain.Dependency{Repository: tt.input}
+			if got := dep.IsLocal(); got != tt.expected {
+				t.Errorf("Dependency.IsLocal() for %q = %v, want %v", tt.input, got, tt.expected)
+			}
+		})
+	}
+}
+
+func TestDependency_LocalPath(t *testing.T) {
+	root := t.TempDir()
+	projectDir := filepath.Join(root, "sample")
+	if err := os.MkdirAll(projectDir, 0755); err != nil {
+		t.Fatalf("failed to create project dir: %v", err)
+	}
+	t.Chdir(projectDir)
+
+	tests := []struct {
+		name       string
+		repository string
+		expected   string
+	}{
+		{
+			name:       "relative parent folder",
+			repository: "../mylib",
+			expected:   filepath.Join(root, "mylib"),
+		},
+		{
+			name:       "relative child folder",
+			repository: "./libs/foo",
+			expected:   filepath.Join(projectDir, "libs", "foo"),
+		},
+		{
+			name:       "absolute folder",
+			repository: filepath.Join(root, "mylib"),
+			expected:   filepath.Join(root, "mylib"),
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dep := domain.Dependency{Repository: tt.repository}
+			if got := dep.LocalPath(); got != tt.expected {
+				t.Errorf("LocalPath() = %q, want %q", got, tt.expected)
+			}
+		})
+	}
+}
+
+// TestDependency_Name_LocalParentFolder covers `boss install ../`: the path
+// carries no folder name itself, so the module is named after the parent
+// folder resolved against the project directory.
+func TestDependency_Name_LocalParentFolder(t *testing.T) {
+	root := t.TempDir()
+	projectDir := filepath.Join(root, "mylib", "sample")
+	if err := os.MkdirAll(projectDir, 0755); err != nil {
+		t.Fatalf("failed to create project dir: %v", err)
+	}
+	t.Chdir(projectDir)
+
+	tests := []struct {
+		name       string
+		repository string
+		expected   string
+	}{
+		{name: "parent folder", repository: "..", expected: "mylib"},
+		{name: "parent folder with slash", repository: "../", expected: "mylib"},
+		{name: "grandparent folder", repository: "../..", expected: filepath.Base(root)},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dep := domain.Dependency{Repository: tt.repository}
+			if got := dep.Name(); got != tt.expected {
+				t.Errorf("Name() for %q = %q, want %q", tt.repository, got, tt.expected)
 			}
 		})
 	}

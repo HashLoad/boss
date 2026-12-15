@@ -308,7 +308,7 @@ func (ic *installContext) processOthers() ([]domain.Dependency, error) {
 	}
 
 	for _, info := range infos {
-		if !info.IsDir() {
+		if !isModuleDir(env.GetModulesDir(), info) {
 			continue
 		}
 
@@ -337,6 +337,14 @@ func (ic *installContext) processOthers() ([]domain.Dependency, error) {
 			}
 			msg.Err("  ❌ Error on try load package %s: %s", fileName, err)
 		} else {
+			// Dependency keys in a package are relative to that package's
+			// own folder; rebase local ones to the project directory so a
+			// nested local folder resolves against its parent, not the
+			// project. For a symlink this follows the link to the real
+			// folder; for a cloned module it is a no-op.
+			if realDir, err := filepath.EvalSymlinks(filepath.Join(env.GetModulesDir(), moduleName)); err == nil {
+				rebaseLocalDependencies(packageOther, realDir)
+			}
 			childDeps := packageOther.GetParsedDependencies()
 			for _, childDep := range childDeps {
 				ic.progress.AddDependency(childDep.Name())
@@ -368,6 +376,21 @@ func (ic *installContext) ensureModules(pkg *domain.Package, deps []domain.Depen
 	return nil
 }
 
+// isModuleDir reports whether a modules directory entry is a module:
+// a real directory, or a symlink pointing at one (how local folder
+// dependencies are linked under modules/). os.ReadDir reports symlinks as
+// non-directories, so the link has to be followed explicitly.
+func isModuleDir(modulesDir string, info os.DirEntry) bool {
+	if info.IsDir() {
+		return true
+	}
+	if info.Type()&os.ModeSymlink == 0 {
+		return false
+	}
+	stat, err := os.Stat(filepath.Join(modulesDir, info.Name()))
+	return err == nil && stat.IsDir()
+}
+
 func (ic *installContext) ensureSingleModule(pkg *domain.Package, dep domain.Dependency) error {
 	depName := dep.Name()
 
@@ -376,6 +399,14 @@ func (ic *installContext) ensureSingleModule(pkg *domain.Package, dep domain.Dep
 	}
 	ic.visited[depName] = true
 	ic.progress.AddDependency(depName)
+
+	if dep.IsLocal() {
+		if err := ic.installLocalModule(dep, depName); err != nil {
+			ic.progress.SetFailed(depName, err)
+			return err
+		}
+		return nil
+	}
 
 	if ic.shouldSkipDependency(dep) {
 		ic.reportSkipped(depName, consts.StatusMsgAlreadyInstalled)
@@ -396,6 +427,61 @@ func (ic *installContext) ensureSingleModule(pkg *domain.Package, dep domain.Dep
 	}
 
 	return ic.installDependency(dep, depName, repository, referenceName)
+}
+
+// installLocalModule installs a dependency from a local folder (issue #109).
+// The folder's files are never copied: modules/<name> is a symlink to the
+// folder, so the compiler reads the sources in place. Only the folder's own
+// dependencies are installed, like any other dependency. The lock records
+// the local path (the dependency key) and the version from the folder's
+// boss.json, since there is no git hash or tag to lock to.
+func (ic *installContext) installLocalModule(dep domain.Dependency, depName string) error {
+	ic.reportStatus(depName, "installing", "🔗 Linking local")
+
+	localPath := dep.LocalPath()
+	info, err := os.Stat(localPath)
+	if err != nil || !info.IsDir() {
+		return fmt.Errorf("local dependency %q not found: %s", dep.Repository, localPath)
+	}
+	if samePath(localPath, env.GetCurrentDir()) {
+		return fmt.Errorf("local dependency %q is the project itself; a project cannot depend on itself", dep.Repository)
+	}
+
+	localPackagePath := filepath.Join(localPath, consts.FilePackage)
+	localPkg, err := pkgmanager.LoadPackageOther(localPackagePath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return fmt.Errorf("local dependency %q has no %s; "+
+				"only a folder with a boss.json can be installed", dep.Repository, consts.FilePackage)
+		}
+		return fmt.Errorf("could not load %s of local dependency %q: %w", consts.FilePackage, dep.Repository, err)
+	}
+
+	if linkErr := linkLocalModule(ic.modulesDir, depName, localPath); linkErr != nil {
+		return linkErr
+	}
+
+	version := localPkg.Version
+	if version == "" {
+		version = "local"
+	}
+	ic.lockSvc.AddDependency(ic.rootLocked, dep, version, ic.modulesDir)
+
+	warning, err := ic.verifyDependencyCompatibility(dep)
+	if err != nil {
+		return err
+	}
+
+	// Install the local folder's own dependencies. Their local-folder keys
+	// are relative to the folder, so rebase them to the project directory
+	// first; remote dependencies are unaffected.
+	rebaseLocalDependencies(localPkg, localPath)
+	if _, err := ic.ensureDependencies(localPkg); err != nil {
+		return err
+	}
+
+	ic.reportInstallResult(depName, warning)
+	return nil
 }
 
 func (ic *installContext) cloneDependency(dep domain.Dependency, depName string) error {
