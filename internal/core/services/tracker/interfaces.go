@@ -28,6 +28,16 @@ type Tracker[S comparable] interface {
 
 	// Count returns the number of tracked items.
 	Count() int
+
+	// Snapshot returns a copy of the current progress of every tracked
+	// item, in display order.
+	Snapshot() []ItemProgress[S]
+
+	// IsPlain reports whether the tracker runs in plain (non-TTY) mode.
+	IsPlain() bool
+
+	// RenderCount returns how many times the display was actually redrawn.
+	RenderCount() int
 }
 
 // Compile-time interface compliance checks.

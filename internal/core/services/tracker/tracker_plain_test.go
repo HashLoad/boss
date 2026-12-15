@@ -1,0 +1,162 @@
+//nolint:testpackage // Testing internal implementation details
+package tracker
+
+import (
+	"bytes"
+	"strings"
+	"testing"
+	"time"
+)
+
+// TestBaseTracker_NonTTY_PrintsOneFinalLinePerItem verifies the plain
+// fallback: with no TTY, live rewrites are suppressed and Stop prints
+// exactly one plain line per item with its final status.
+func TestBaseTracker_NonTTY_PrintsOneFinalLinePerItem(t *testing.T) {
+	var out bytes.Buffer
+	tr := New([]string{"alpha", "beta", "gamma"}, Config[TestStatus]{
+		DefaultStatus: StatusPending,
+		StatusConfig:  testStatusConfig,
+		Output:        &out,
+	})
+
+	if !tr.IsPlain() {
+		t.Fatal("expected plain mode for a non-terminal output")
+	}
+
+	if err := tr.Start(); err != nil {
+		t.Fatalf("Start() failed: %v", err)
+	}
+
+	// Several status changes per item: without a TTY these must not
+	// produce any output while running.
+	tr.UpdateStatus("alpha", StatusRunning, "")
+	tr.UpdateStatus("alpha", StatusDone, "")
+	tr.UpdateStatus("beta", StatusRunning, "")
+	tr.UpdateStatus("beta", StatusError, "boom")
+	tr.UpdateStatus("gamma", StatusDone, "")
+
+	if out.Len() != 0 {
+		t.Fatalf("expected no output before Stop in plain mode, got %q", out.String())
+	}
+
+	tr.Stop()
+
+	lines := strings.Split(strings.TrimSuffix(out.String(), "\n"), "\n")
+	if len(lines) != 3 {
+		t.Fatalf("expected exactly 3 final lines, got %d: %q", len(lines), out.String())
+	}
+
+	for _, want := range []string{"alpha", "beta", "gamma"} {
+		found := false
+		for _, line := range lines {
+			if strings.Contains(line, want) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Errorf("expected a final line for %q, got %q", want, out.String())
+		}
+	}
+
+	if !strings.Contains(out.String(), "Done") {
+		t.Errorf("expected final lines to carry the final status, got %q", out.String())
+	}
+	if strings.Contains(out.String(), "\x1b") {
+		t.Errorf("expected no ANSI escape sequences in plain output, got %q", out.String())
+	}
+
+	// A second Stop must not print the lines again.
+	tr.Stop()
+	lines = strings.Split(strings.TrimSuffix(out.String(), "\n"), "\n")
+	if len(lines) != 3 {
+		t.Errorf("expected still 3 lines after a second Stop, got %d", len(lines))
+	}
+}
+
+// TestBaseTracker_RenderThrottling_CoalescesFastUpdates verifies that status
+// changes arriving faster than the render interval do not each redraw.
+func TestBaseTracker_RenderThrottling_CoalescesFastUpdates(t *testing.T) {
+	var out bytes.Buffer
+	tr := New([]string{"alpha"}, Config[TestStatus]{
+		DefaultStatus:     StatusPending,
+		StatusConfig:      testStatusConfig,
+		Output:            &out,
+		MinRenderInterval: time.Hour,
+	})
+
+	if err := tr.Start(); err != nil {
+		t.Fatalf("Start() failed: %v", err)
+	}
+	rendersAfterStart := tr.RenderCount()
+
+	tr.UpdateStatus("alpha", StatusRunning, "")
+	tr.UpdateStatus("alpha", StatusDone, "")
+	tr.UpdateStatus("alpha", StatusRunning, "")
+	tr.UpdateStatus("alpha", StatusDone, "")
+	tr.UpdateStatus("alpha", StatusError, "boom")
+
+	if got := tr.RenderCount(); got != rendersAfterStart {
+		t.Errorf("expected no extra renders within the interval, got %d renders after %d",
+			got, rendersAfterStart)
+	}
+
+	tr.Stop()
+
+	// The final state must still be visible despite throttling.
+	if !strings.Contains(out.String(), "Error") {
+		t.Errorf("expected Stop to flush the newest state, got %q", out.String())
+	}
+}
+
+// TestBaseTracker_RenderThrottling_RendersWhenIntervalElapsed verifies that
+// with a tiny interval every change redraws.
+func TestBaseTracker_RenderThrottling_RendersWhenIntervalElapsed(t *testing.T) {
+	var out bytes.Buffer
+	tr := New([]string{"alpha"}, Config[TestStatus]{
+		DefaultStatus:     StatusPending,
+		StatusConfig:      testStatusConfig,
+		Output:            &out,
+		MinRenderInterval: time.Nanosecond,
+	})
+
+	if err := tr.Start(); err != nil {
+		t.Fatalf("Start() failed: %v", err)
+	}
+
+	tr.UpdateStatus("alpha", StatusRunning, "")
+	tr.UpdateStatus("alpha", StatusDone, "")
+	tr.UpdateStatus("alpha", StatusRunning, "")
+	tr.UpdateStatus("alpha", StatusDone, "")
+	tr.UpdateStatus("alpha", StatusError, "boom")
+
+	// Start renders once; each of the 5 changes should render as well.
+	if got := tr.RenderCount(); got < 5 {
+		t.Errorf("expected at least 5 renders with a tiny interval, got %d", got)
+	}
+
+	tr.Stop()
+}
+
+// TestBaseTracker_Snapshot_ReturnsCurrentStateInOrder verifies Snapshot
+// reflects the latest status of every item, in display order.
+func TestBaseTracker_Snapshot_ReturnsCurrentStateInOrder(t *testing.T) {
+	tr := New([]string{"alpha", "beta"}, Config[TestStatus]{
+		DefaultStatus: StatusPending,
+		StatusConfig:  testStatusConfig,
+	})
+
+	tr.UpdateStatus("beta", StatusDone, "")
+	tr.UpdateStatus("alpha", StatusRunning, "working")
+
+	snapshot := tr.Snapshot()
+	if len(snapshot) != 2 {
+		t.Fatalf("expected 2 items in snapshot, got %d", len(snapshot))
+	}
+	if snapshot[0].Name != "alpha" || snapshot[0].Status != StatusRunning {
+		t.Errorf("unexpected first snapshot item: %+v", snapshot[0])
+	}
+	if snapshot[1].Name != "beta" || snapshot[1].Status != StatusDone {
+		t.Errorf("unexpected second snapshot item: %+v", snapshot[1])
+	}
+}
