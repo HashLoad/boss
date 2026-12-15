@@ -94,7 +94,7 @@ func TestBuildSearchPath(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			result := buildSearchPath(tt.dep)
+			result := buildSearchPath(tt.dep, consts.PlatformWin32.String())
 
 			if tt.dep == nil && result != "" {
 				t.Error("Expected empty string for nil dependency")

@@ -2,6 +2,8 @@
 package upgrade
 
 import (
+	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/google/go-github/v69/github"
@@ -92,6 +94,23 @@ func TestFindAsset_WrongAssetName(t *testing.T) {
 	_, err := findAsset(release)
 	if err == nil {
 		t.Error("findAsset() should return error when no matching asset")
+	}
+}
+
+// TestGetAssetName_Format tests the GoReleaser asset name format.
+func TestGetAssetName_Format(t *testing.T) {
+	name := getAssetName()
+
+	if !strings.HasPrefix(name, "boss_") {
+		t.Errorf("getAssetName() should use GoReleaser format (boss_<OS>_<arch>): got %s", name)
+	}
+
+	wantExt := ".tar.gz"
+	if runtime.GOOS == "windows" {
+		wantExt = ".zip"
+	}
+	if !strings.HasSuffix(name, wantExt) {
+		t.Errorf("getAssetName() should end with %s: got %s", wantExt, name)
 	}
 }
 

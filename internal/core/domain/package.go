@@ -10,18 +10,74 @@ import (
 // This is a pure domain entity containing only business data and logic.
 // Use PackageRepository (ports.PackageRepository) for persistence operations.
 type Package struct {
-	Name         string            `json:"name"`
-	Description  string            `json:"description"`
-	Version      string            `json:"version"`
-	Homepage     string            `json:"homepage"`
-	MainSrc      string            `json:"mainsrc"`
-	BrowsingPath string            `json:"browsingpath"`
-	Projects     []string          `json:"projects"`
+	Name         string   `json:"name"`
+	Description  string   `json:"description"`
+	Version      string   `json:"version"`
+	Homepage     string   `json:"homepage"`
+	MainSrc      string   `json:"mainsrc"`
+	BrowsingPath string   `json:"browsingpath"`
+	Projects     []string `json:"projects"`
+	// Setup maps source directories to the platforms they apply to. A package
+	// whose .dcu files differ per platform (same file names, different
+	// platforms) declares one entry per directory, e.g.
+	// "setup": [{"dir": "src/win32", "platforms": ["Win32"]},
+	//           {"dir": "src/win64", "platforms": ["Win64"]}].
+	// Each directory is added to the search path only for its platforms;
+	// packages without setup behave exactly as before.
+	Setup        []PackageSetup    `json:"setup,omitempty"`
 	Scripts      map[string]string `json:"scripts,omitempty"`
 	Dependencies map[string]string `json:"dependencies"`
 	Engines      *PackageEngines   `json:"engines,omitempty"`
 	Toolchain    *PackageToolchain `json:"toolchain,omitempty"`
 	Lock         PackageLock       `json:"-"`
+}
+
+// PackageSetup maps a source directory to the platforms it applies to.
+type PackageSetup struct {
+	Dir       string   `json:"dir"`
+	Platforms []string `json:"platforms"`
+}
+
+// SetupDirsForPlatform returns the setup directories that apply to the given
+// platform. An entry with no platforms applies to every platform.
+func (p *Package) SetupDirsForPlatform(platform string) []string {
+	if p == nil {
+		return nil
+	}
+	var dirs []string
+	for _, entry := range p.Setup {
+		dir := strings.TrimSpace(entry.Dir)
+		if dir == "" {
+			continue
+		}
+		if len(entry.Platforms) == 0 {
+			dirs = append(dirs, dir)
+			continue
+		}
+		for _, entryPlatform := range entry.Platforms {
+			if strings.EqualFold(strings.TrimSpace(entryPlatform), platform) {
+				dirs = append(dirs, dir)
+				break
+			}
+		}
+	}
+	return dirs
+}
+
+// SetupDirs returns every setup directory declared by the package,
+// regardless of platform.
+func (p *Package) SetupDirs() []string {
+	if p == nil {
+		return nil
+	}
+	var dirs []string
+	for _, entry := range p.Setup {
+		dir := strings.TrimSpace(entry.Dir)
+		if dir != "" {
+			dirs = append(dirs, dir)
+		}
+	}
+	return dirs
 }
 
 // PackageEngines represents the engines configuration in boss.json.

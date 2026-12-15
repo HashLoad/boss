@@ -69,6 +69,10 @@ func buildOrderedPackages(pkg *domain.Package, selectedCompiler *compilerselecto
 	queue := loadOrderGraph(pkg)
 	packageNames := extractPackageNames(pkg)
 
+	// When quiet mode was already on (e.g. boss install -q), the build must
+	// stay quiet: no build tracker and no reset of quiet mode at the end.
+	wasQuiet := msg.IsQuietMode()
+
 	trackerPtr := initializeBuildTracker(packageNames)
 	if len(packageNames) == 0 {
 		msg.Info("📄 No packages to compile.\n")
@@ -77,7 +81,9 @@ func buildOrderedPackages(pkg *domain.Package, selectedCompiler *compilerselecto
 
 	processPackageQueue(pkg, queue, trackerPtr, selectedCompiler)
 
-	msg.SetQuietMode(false)
+	if !wasQuiet {
+		msg.SetQuietMode(false)
+	}
 	trackerPtr.Stop()
 }
 
@@ -93,7 +99,7 @@ func extractPackageNames(pkg *domain.Package) []string {
 
 func initializeBuildTracker(packageNames []string) *BuildTracker {
 	var trackerPtr *BuildTracker
-	if msg.IsDebugMode() {
+	if msg.IsDebugMode() || msg.IsQuietMode() {
 		trackerPtr = &BuildTracker{
 			Tracker: tracker.NewNull[BuildStatus](),
 		}
@@ -103,7 +109,7 @@ func initializeBuildTracker(packageNames []string) *BuildTracker {
 
 	if len(packageNames) > 0 {
 		msg.Info("⚙️ Compiling %d packages:\n", len(packageNames))
-		if !msg.IsDebugMode() {
+		if !msg.IsDebugMode() && !msg.IsQuietMode() {
 			if err := trackerPtr.Start(); err != nil {
 				msg.Warn("⚠️ Could not start build tracker: %s", err)
 			} else {

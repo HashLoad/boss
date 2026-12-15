@@ -168,7 +168,80 @@ func appendMainSrcPaths(
 		}
 	}
 
-	return paths
+	return excludeSetupDirs(paths, pkg, packageDir, fullPath, rootPath)
+}
+
+// excludeSetupDirs removes from paths every entry that lives inside one of
+// the package's per-platform setup directories. Setup directories are
+// registered only in their platforms' search paths (see
+// GetNewPlatformPaths), so keeping them in the shared base path would expose
+// them to every platform and defeat the separation. Packages without setup
+// are unaffected.
+func excludeSetupDirs(paths []string, pkg *domain.Package, packageDir string, fullPath bool, rootPath string) []string {
+	setupDirs := pkg.SetupDirs()
+	if len(setupDirs) == 0 {
+		return paths
+	}
+
+	var excluded []string
+	for _, dir := range setupDirs {
+		abs := filepath.Join(packageDir, dir)
+		if !fullPath {
+			if rel, err := filepath.Rel(rootPath, abs); err == nil {
+				abs = rel
+			}
+		}
+		excluded = append(excluded, filepath.Clean(abs))
+	}
+
+	kept := make([]string, 0, len(paths))
+	for _, path := range paths {
+		cleaned := filepath.Clean(path)
+		insideSetup := false
+		for _, setupDir := range excluded {
+			if cleaned == setupDir || strings.HasPrefix(cleaned, setupDir+string(filepath.Separator)) {
+				insideSetup = true
+				break
+			}
+		}
+		if !insideSetup {
+			kept = append(kept, path)
+		}
+	}
+	return kept
+}
+
+// GetNewPlatformPaths returns the current paths plus the setup directories
+// declared by installed dependencies for the given platform. Unlike
+// GetNewPaths it is purely additive: it never removes existing entries, so a
+// platform group keeps whatever it already had (including the mainsrc paths
+// inherited from the base group) and only gains its own platform's
+// directories.
+func GetNewPlatformPaths(paths []string, fullPath bool, rootPath string, platform string) []string {
+	var path = env.GetModulesDir()
+
+	matches, _ := os.ReadDir(path)
+
+	for _, value := range matches {
+		packageDir := filepath.Join(path, value.Name())
+		other := loadPackageIfPresent(filepath.Join(packageDir, consts.FilePackage))
+		if other == nil {
+			continue
+		}
+		for _, dir := range other.SetupDirsForPlatform(platform) {
+			paths = appendSetupDirPaths(filepath.Join(packageDir, dir), paths, fullPath, rootPath)
+		}
+	}
+	return cleanEmpty(paths)
+}
+
+// appendSetupDirPaths adds the directories under dir that contain Delphi
+// artifacts to paths. It mirrors the walk in getNewPathsFromDir but does not
+// append the shared dcp/dcu default paths: a platform group only gains its
+// own platform's directories.
+func appendSetupDirPaths(path string, paths []string, fullPath bool, rootPath string) []string {
+	paths = appendArtifactDirs(path, paths, fullPath, rootPath)
+	return cleanEmpty(paths)
 }
 
 // getDefaultPath returns the default library paths.
@@ -235,8 +308,9 @@ func getNewBrowsingPathsFromDir(path string, paths []string, fullPath bool, root
 	return cleanEmpty(paths)
 }
 
-// getNewPathsFromDir returns a list of new paths from a directory.
-func getNewPathsFromDir(path string, paths []string, fullPath bool, rootPath string) []string {
+// appendArtifactDirs adds every directory under path that contains a Delphi
+// artifact (see consts.RegexArtifacts) to paths.
+func appendArtifactDirs(path string, paths []string, fullPath bool, rootPath string) []string {
 	_, err := os.Stat(path)
 	if os.IsNotExist(err) {
 		return paths
@@ -255,6 +329,17 @@ func getNewPathsFromDir(path string, paths []string, fullPath bool, rootPath str
 		}
 		return nil
 	})
+	return paths
+}
+
+// getNewPathsFromDir returns a list of new paths from a directory.
+func getNewPathsFromDir(path string, paths []string, fullPath bool, rootPath string) []string {
+	_, err := os.Stat(path)
+	if os.IsNotExist(err) {
+		return paths
+	}
+
+	paths = appendArtifactDirs(path, paths, fullPath, rootPath)
 
 	for _, path := range getDefaultPath(fullPath, rootPath) {
 		if !strings.HasPrefix(path, "$") {

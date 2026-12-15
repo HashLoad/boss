@@ -135,6 +135,32 @@ func TestConfiguration_SaveConfiguration(t *testing.T) {
 	}
 }
 
+func TestConfiguration_AliasesRoundTrip(t *testing.T) {
+	tempDir := t.TempDir()
+
+	config, _ := env.LoadConfiguration(tempDir)
+
+	if _, ok := config.ResolveAlias("ormbr"); ok {
+		t.Error("ResolveAlias() should return false for an unregistered alias")
+	}
+
+	config.Aliases["ormbr"] = "https://gabrielbaltazar@bitbucket.org/isaquepinheiro/ormbr.git"
+	config.SaveConfiguration()
+
+	loaded, err := env.LoadConfiguration(tempDir)
+	if err != nil {
+		t.Errorf("Failed to load saved configuration: %v", err)
+	}
+
+	url, ok := loaded.ResolveAlias("ormbr")
+	if !ok {
+		t.Error("ResolveAlias() should return true for a registered alias")
+	}
+	if url != "https://gabrielbaltazar@bitbucket.org/isaquepinheiro/ormbr.git" {
+		t.Errorf("ResolveAlias() = %q, want the registered URL", url)
+	}
+}
+
 func TestConfiguration_GetAuth_Nil(t *testing.T) {
 	tempDir := t.TempDir()
 

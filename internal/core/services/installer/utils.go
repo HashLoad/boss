@@ -7,6 +7,7 @@ import (
 
 	"github.com/hashload/boss/internal/core/domain"
 	"github.com/hashload/boss/pkg/consts"
+	"github.com/hashload/boss/pkg/env"
 )
 
 //nolint:lll // This regex is too long and it's better to keep it like this
@@ -90,6 +91,12 @@ func EnsureDependency(pkg *domain.Package, args []string) {
 }
 
 // ParseDependency parses the dependency name and returns the full URL if needed.
+//
+// A bare name is first looked up in the project aliases registered with
+// `boss config alias add` (see pkg/env.Configuration.Aliases). An alias wins
+// over the built-in github.com/hashload/ fallback, so an alias may also
+// shadow a real hashload repository. A version suffix (@version or :version)
+// on an aliased name is preserved and appended to the alias URL.
 func ParseDependency(dependencyName string) string {
 	if strings.HasPrefix(dependencyName, "git@") ||
 		strings.HasPrefix(dependencyName, "http://") ||
@@ -97,10 +104,31 @@ func ParseDependency(dependencyName string) string {
 		return dependencyName
 	}
 	if !reHasSlash.MatchString(dependencyName) {
+		if url, ok := resolveAlias(dependencyName); ok {
+			return url
+		}
 		return "github.com/hashload/" + dependencyName
 	}
 	if !reHasMultiSlash.MatchString(dependencyName) {
 		return "github.com/" + dependencyName
 	}
 	return dependencyName
+}
+
+// resolveAlias resolves a bare dependency name (optionally with a version
+// suffix) against the registered project aliases.
+func resolveAlias(dependencyName string) (string, bool) {
+	url, version := parseURLAndVersion(dependencyName)
+	if url == "" {
+		return "", false
+	}
+	target, ok := env.GlobalConfiguration().ResolveAlias(url)
+	if !ok {
+		return "", false
+	}
+	if version != "" {
+		// Keep the original separator (@ or :) and version suffix as given.
+		return target + dependencyName[len(url):], true
+	}
+	return target, true
 }

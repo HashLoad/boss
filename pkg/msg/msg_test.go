@@ -2,9 +2,11 @@ package msg_test
 
 import (
 	"bytes"
+	"os"
 	"testing"
 
 	"github.com/hashload/boss/pkg/msg"
+	"github.com/pterm/pterm"
 )
 
 func TestNewMessenger(t *testing.T) {
@@ -253,4 +255,86 @@ func TestExitCode_Global(_ *testing.T) {
 	msg.ExitCode(0)
 	msg.ExitCode(1)
 	msg.ExitCode(127)
+}
+
+func TestMessenger_IsQuietMode(t *testing.T) {
+	m := msg.NewMessenger()
+
+	if m.IsQuietMode() {
+		t.Error("Quiet mode should be off by default")
+	}
+
+	m.SetQuietMode(true)
+	if !m.IsQuietMode() {
+		t.Error("IsQuietMode() should be true after SetQuietMode(true)")
+	}
+
+	m.SetQuietMode(false)
+	if m.IsQuietMode() {
+		t.Error("IsQuietMode() should be false after SetQuietMode(false)")
+	}
+}
+
+func TestMessenger_QuietMode_SuppressesOutput(t *testing.T) {
+	m := msg.NewMessenger()
+	buf := &bytes.Buffer{}
+	pterm.SetDefaultOutput(buf)
+	defer pterm.SetDefaultOutput(os.Stdout)
+
+	m.LogLevel(msg.DEBUG)
+	m.SetQuietMode(true)
+
+	m.Info("info should not appear")
+	m.Success("success should not appear")
+	m.Warn("warning should not appear")
+	m.Debug("debug should not appear")
+
+	if buf.Len() != 0 {
+		t.Errorf("Expected no output in quiet mode, got %q", buf.String())
+	}
+}
+
+func TestMessenger_QuietMode_ErrStillVisibleAndKeepsQuiet(t *testing.T) {
+	m := msg.NewMessenger()
+	buf := &bytes.Buffer{}
+	pterm.SetDefaultOutput(buf)
+	defer pterm.SetDefaultOutput(os.Stdout)
+
+	m.LogLevel(msg.DEBUG)
+	m.SetQuietMode(true)
+
+	m.Err("error should appear")
+
+	if buf.Len() == 0 {
+		t.Error("Expected error output in quiet mode")
+	}
+	if !m.IsQuietMode() {
+		t.Error("Err() should not permanently disable quiet mode")
+	}
+	if !m.HasErrored() {
+		t.Error("HasErrored() should be true after Err()")
+	}
+
+	// A later Info must still be suppressed: quiet mode survived the error.
+	buf.Reset()
+	m.Info("info should still not appear")
+	if buf.Len() != 0 {
+		t.Errorf("Expected no info output after an error in quiet mode, got %q", buf.String())
+	}
+}
+
+func TestMessenger_QuietMode_NotQuiet_PrintsNormally(t *testing.T) {
+	// Sanity check that the output capture above is meaningful: with quiet
+	// mode off, the same calls must produce output.
+	m := msg.NewMessenger()
+	buf := &bytes.Buffer{}
+	pterm.SetDefaultOutput(buf)
+	defer pterm.SetDefaultOutput(os.Stdout)
+
+	m.LogLevel(msg.DEBUG)
+	m.Info("info should appear")
+
+	if buf.Len() == 0 {
+		t.Error("Expected info output when quiet mode is off")
+	}
 }
