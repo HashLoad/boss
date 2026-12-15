@@ -62,17 +62,27 @@ func (dm *DependencyManager) GetDependencyWithProgress(dep domain.Dependency, pr
 		return nil
 	}
 
-	if progress == nil || !progress.IsEnabled() {
+	cached := dm.hasCache(dep)
+
+	switch {
+	case progress == nil || !progress.IsEnabled():
 		msg.Info("  🔁 Updating cache of dependency %s", dep.Name())
-	} else {
+	case cached:
+		// The repository is already cached: this is an update of the
+		// existing copy.
 		progress.SetUpdating(dep.Name(), "")
+	default:
+		// No cached copy: this is a fresh download of the repository.
+		// The git layer exposes no byte-level progress event, so only
+		// the phase is shown.
+		progress.SetDownloading(dep.Name(), "")
 	}
 
 	dm.cache.MarkUpdated(dep.HashName())
 
 	var repository *goGit.Repository
 	var err error
-	if dm.hasCache(dep) {
+	if cached {
 		if progress == nil || !progress.IsEnabled() {
 			msg.Debug("  🔁 Updating existing cache for %s", dep.Name())
 		}
