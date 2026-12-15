@@ -172,7 +172,8 @@ func (p *Dependency) Name() string {
 	if p.IsLocal() {
 		base := path.Base(strings.ReplaceAll(filepath.ToSlash(p.Repository), "\\", "/"))
 		if base == "." || base == ".." || base == "/" || base == "" {
-			if resolved := filepath.Base(p.LocalPath()); resolved != "." && resolved != ".." && resolved != "/" && resolved != "" {
+			resolved := filepath.Base(p.LocalPath())
+			if resolved != "." && resolved != ".." && resolved != "/" && resolved != "" {
 				return resolved
 			}
 			return "local"
