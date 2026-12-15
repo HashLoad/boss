@@ -3,9 +3,12 @@ package gitadapter
 
 import (
 	"testing"
+	"time"
 
+	"github.com/go-git/go-billy/v5/memfs"
 	goGit "github.com/go-git/go-git/v5"
 	"github.com/go-git/go-git/v5/plumbing"
+	"github.com/go-git/go-git/v5/plumbing/object"
 	"github.com/go-git/go-git/v5/storage/memory"
 )
 
@@ -136,4 +139,109 @@ func TestPlumbingReference(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestGetVersionsLocal_NoFetch lists tags and branches from local refs only.
+func TestGetVersionsLocal_NoFetch(t *testing.T) {
+	repo := newTestRepoWithTags(t)
+
+	versions := GetVersionsLocal(repo)
+
+	shortNames := map[string]bool{}
+	for _, ref := range versions {
+		shortNames[ref.Name().Short()] = true
+	}
+	for _, want := range []string{"v1.0.0", "v1.1.0", "main"} {
+		if !shortNames[want] {
+			t.Errorf("GetVersionsLocal() missing %q, got %v", want, shortNames)
+		}
+	}
+}
+
+// TestTagCommitHash peels annotated tags to their commit and passes
+// lightweight tags through.
+func TestTagCommitHash(t *testing.T) {
+	repo := newTestRepoWithTags(t)
+
+	light := GetByTag(repo, "v1.0.0")
+	if light == nil {
+		t.Fatal("GetByTag(v1.0.0) returned nil")
+	}
+	lightHash, err := TagCommitHash(repo, light)
+	if err != nil {
+		t.Fatalf("TagCommitHash(lightweight) error = %v", err)
+	}
+	head, err := repo.Head()
+	if err != nil {
+		t.Fatalf("Head() error = %v", err)
+	}
+	if lightHash != head.Hash() {
+		t.Errorf("TagCommitHash(lightweight) = %s, want HEAD %s", lightHash, head.Hash())
+	}
+
+	annotated := GetByTag(repo, "v1.1.0")
+	if annotated == nil {
+		t.Fatal("GetByTag(v1.1.0) returned nil")
+	}
+	annotatedHash, err := TagCommitHash(repo, annotated)
+	if err != nil {
+		t.Fatalf("TagCommitHash(annotated) error = %v", err)
+	}
+	if annotatedHash != head.Hash() {
+		t.Errorf("TagCommitHash(annotated) = %s, want HEAD %s", annotatedHash, head.Hash())
+	}
+	if annotated.Hash() == head.Hash() {
+		t.Error("annotated tag ref should point at the tag object, not the commit")
+	}
+}
+
+// newTestRepoWithTags builds an in-memory repo with one commit, a lightweight
+// tag v1.0.0 and an annotated tag v1.1.0, both on the main branch.
+func newTestRepoWithTags(t *testing.T) *goGit.Repository {
+	t.Helper()
+
+	repo, err := goGit.Init(memory.NewStorage(), memfs.New())
+	if err != nil {
+		t.Fatalf("Failed to create repo: %v", err)
+	}
+	wt, err := repo.Worktree()
+	if err != nil {
+		t.Fatalf("Worktree() error = %v", err)
+	}
+	file, err := wt.Filesystem.Create("file.txt")
+	if err != nil {
+		t.Fatalf("Create(file.txt) error = %v", err)
+	}
+	if _, err = file.Write([]byte("content")); err != nil {
+		t.Fatalf("Write(file.txt) error = %v", err)
+	}
+	if err = file.Close(); err != nil {
+		t.Fatalf("Close(file.txt) error = %v", err)
+	}
+	if _, err = wt.Add("file.txt"); err != nil {
+		t.Fatalf("Add(file.txt) error = %v", err)
+	}
+	commit, err := wt.Commit("initial", &goGit.CommitOptions{
+		Author: &object.Signature{Name: "test", Email: "test@example.com", When: time.Now()},
+	})
+	if err != nil {
+		t.Fatalf("Commit() error = %v", err)
+	}
+	checkoutOpts := &goGit.CheckoutOptions{
+		Branch: plumbing.NewBranchReferenceName("main"),
+		Create: true,
+	}
+	if err := wt.Checkout(checkoutOpts); err != nil {
+		t.Fatalf("Checkout(main) error = %v", err)
+	}
+	if _, err := repo.CreateTag("v1.0.0", commit, nil); err != nil {
+		t.Fatalf("CreateTag(v1.0.0) error = %v", err)
+	}
+	if _, err := repo.CreateTag("v1.1.0", commit, &goGit.CreateTagOptions{
+		Tagger:  &object.Signature{Name: "test", Email: "test@example.com", When: time.Now()},
+		Message: "release v1.1.0",
+	}); err != nil {
+		t.Fatalf("CreateTag(v1.1.0) error = %v", err)
+	}
+	return repo
 }

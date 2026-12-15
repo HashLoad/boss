@@ -216,3 +216,48 @@ func TestFileLockRepository_MigrateOldFormat_FileDoesNotExist(t *testing.T) {
 		t.Errorf("expected no error when file doesn't exist, got %v", err)
 	}
 }
+
+// TestFileLockRepository_MigrateOldFormat_DoesNotClobberNew proves an existing
+// new-format lock is never overwritten by a stale old-format file.
+func TestFileLockRepository_MigrateOldFormat_DoesNotClobberNew(t *testing.T) {
+	fs := NewMockFileSystem()
+	fs.files["/project/boss.lock"] = []byte(`{"hash":"oldhash"}`)
+	fs.files["/project/boss-lock.json"] = []byte(`{"hash":"newhash"}`)
+
+	repo := NewFileLockRepository(fs)
+
+	if err := repo.MigrateOldFormat("/project/boss.lock", "/project/boss-lock.json"); err != nil {
+		t.Fatalf("expected no error, got %v", err)
+	}
+
+	if got := string(fs.files["/project/boss-lock.json"]); got != `{"hash":"newhash"}` {
+		t.Errorf("new lock was clobbered, got %s", got)
+	}
+	if _, ok := fs.files["/project/boss.lock"]; !ok {
+		t.Error("old file should be left alone when the new lock already exists")
+	}
+}
+
+// TestFileLockRepository_Load_MigratesOldFormat proves a project that only
+// has the old boss.lock still loads its installed dependencies: the file is
+// migrated to boss-lock.json and then read back.
+func TestFileLockRepository_Load_MigratesOldFormat(t *testing.T) {
+	fs := NewMockFileSystem()
+	oldLock := `{"hash":"oldhash","installedModules":{` +
+		`"example.com/dep":{"name":"dep","version":"1.0.0","hash":"dephash"}}}`
+	fs.files["/project/boss.lock"] = []byte(oldLock)
+
+	repo := NewFileLockRepository(fs)
+
+	loaded, err := repo.Load("/project/boss-lock.json")
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	installed, ok := loaded.Installed["example.com/dep"]
+	if !ok {
+		t.Fatal("Load() lost the migrated installed dependency")
+	}
+	if installed.Version != "1.0.0" {
+		t.Errorf("Load() version = %q, want %q", installed.Version, "1.0.0")
+	}
+}

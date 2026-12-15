@@ -7,6 +7,7 @@ import (
 
 	"github.com/hashload/boss/internal/core/domain"
 	"github.com/hashload/boss/internal/core/ports"
+	"github.com/hashload/boss/pkg/consts"
 	"github.com/hashload/boss/pkg/env"
 )
 
@@ -92,7 +93,10 @@ func (s *PackageService) loadOrCreateLock(packagePath string) domain.PackageLock
 }
 
 // getLockPath returns the lock file path for a given package path.
+// The lock is written as boss-lock.json (consts.FilePackageLock); it used to
+// be read back from the old "boss.lock" name, so the installed lock was
+// never loaded and every install behaved like a fresh one.
 func (s *PackageService) getLockPath(packagePath string) string {
 	dir := filepath.Dir(packagePath)
-	return filepath.Join(dir, "boss.lock")
+	return filepath.Join(dir, consts.FilePackageLock)
 }

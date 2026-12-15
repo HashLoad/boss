@@ -223,3 +223,68 @@ func TestLockService_Save(t *testing.T) {
 		t.Error("expected lock to be saved in repository")
 	}
 }
+
+// TestLockService_ArtifactsExist covers the cheap half of NeedUpdate used by
+// the install fast path: no lock entry, no artifacts, present artifacts and
+// a missing artifact.
+func TestLockService_ArtifactsExist(t *testing.T) {
+	dep := domain.ParseDependency("example.com/test/dep", "^1.0.0")
+	modulesDir := "/modules"
+
+	newService := func() *LockService {
+		return NewLockService(NewMockLockRepository(), NewMockFileSystem())
+	}
+
+	t.Run("no lock entry", func(t *testing.T) {
+		service := newService()
+		lock := &domain.PackageLock{Installed: make(map[string]domain.LockedDependency)}
+		if service.ArtifactsExist(lock, dep, modulesDir) {
+			t.Error("ArtifactsExist() should be false without a lock entry")
+		}
+	})
+
+	t.Run("no artifacts recorded", func(t *testing.T) {
+		service := newService()
+		lock := &domain.PackageLock{Installed: map[string]domain.LockedDependency{
+			dep.GetKey(): {Name: dep.Name(), Version: "v1.0.0"},
+		}}
+		if !service.ArtifactsExist(lock, dep, modulesDir) {
+			t.Error("ArtifactsExist() should be true when nothing is recorded")
+		}
+	})
+
+	t.Run("recorded artifact present", func(t *testing.T) {
+		fs := NewMockFileSystem()
+		fs.AddDir("/modules")
+		fs.AddFile("/modules/.bpl/dep.bpl")
+		service := NewLockService(NewMockLockRepository(), fs)
+		lock := &domain.PackageLock{Installed: map[string]domain.LockedDependency{
+			dep.GetKey(): {
+				Name:    dep.Name(),
+				Version: "v1.0.0",
+				Artifacts: domain.DependencyArtifacts{
+					Bpl: []string{"dep.bpl"},
+				},
+			},
+		}}
+		if !service.ArtifactsExist(lock, dep, modulesDir) {
+			t.Error("ArtifactsExist() should be true when the recorded artifact exists")
+		}
+	})
+
+	t.Run("recorded artifact missing", func(t *testing.T) {
+		service := newService()
+		lock := &domain.PackageLock{Installed: map[string]domain.LockedDependency{
+			dep.GetKey(): {
+				Name:    dep.Name(),
+				Version: "v1.0.0",
+				Artifacts: domain.DependencyArtifacts{
+					Bpl: []string{"dep.bpl"},
+				},
+			},
+		}}
+		if service.ArtifactsExist(lock, dep, modulesDir) {
+			t.Error("ArtifactsExist() should be false when a recorded artifact is missing")
+		}
+	})
+}

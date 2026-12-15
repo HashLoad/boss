@@ -88,7 +88,9 @@ func (r *FileLockRepository) MigrateOldFormat(_, newPath string) error {
 	oldFileName := filepath.Join(dir, consts.FilePackageLockOld)
 	newFileName := filepath.Join(dir, consts.FilePackageLock)
 
-	if r.fs.Exists(oldFileName) && oldFileName != newFileName {
+	// Only migrate when there is no new-format lock yet: never clobber an
+	// existing boss-lock.json with the stale old file.
+	if r.fs.Exists(oldFileName) && !r.fs.Exists(newFileName) && oldFileName != newFileName {
 		return r.fs.Rename(oldFileName, newFileName)
 	}
 
