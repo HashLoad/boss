@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -112,7 +113,7 @@ func New[S comparable](itemNames []string, config Config[S]) *BaseTracker[S] {
 		defaultStatus:     config.DefaultStatus,
 		statusConfig:      config.StatusConfig,
 		out:               out,
-		plain:             !isTerminal(out),
+		plain:             shouldUsePlain(runtime.GOOS, isTerminal(out)),
 		minRenderInterval: interval,
 	}
 
@@ -140,6 +141,20 @@ func isTerminal(w io.Writer) bool {
 		return false
 	}
 	return isatty.IsTerminal(file.Fd()) || isatty.IsCygwinTerminal(file.Fd())
+}
+
+// shouldUsePlain decides whether the tracker runs in plain mode, where it
+// prints one final line per item instead of redrawing a live area. The area
+// printer rewrites the whole list on every status change, and on Windows it
+// drives the console through the Win32 API instead of ANSI escapes: lines
+// that wrap to extra physical rows are never cleared, so stale copies of
+// the list accumulate above the live area. Plain mode avoids the area
+// entirely, so it is forced on Windows even on a terminal.
+func shouldUsePlain(goos string, terminal bool) bool {
+	if goos == "windows" {
+		return true
+	}
+	return !terminal
 }
 
 // Start begins the progress tracking display.
