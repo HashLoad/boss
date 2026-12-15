@@ -1,6 +1,6 @@
-// This file implements the mainsrc filter (issue #150): after a dependency
-// is downloaded, only the folders declared in its own boss.json "mainsrc"
-// (plus boss.json itself) are kept in modules/<pkg>.
+// Package gitadapter implements the mainsrc filter (issue #150): after a
+// dependency is downloaded, only the folders declared in its own boss.json
+// "mainsrc" (plus boss.json itself) are kept in modules/<pkg>.
 package gitadapter
 
 import (
@@ -23,7 +23,14 @@ import (
 // root itself (".", "./" or empty).
 func MainSrcPaths(dep domain.Dependency) []string {
 	moduleDir := filepath.Join(env.GetModulesDir(), dep.Name())
-	data, err := os.ReadFile(filepath.Join(moduleDir, consts.FilePackage))
+	// Scope the read to the module directory so a crafted dependency name
+	// cannot escape it (gosec G304).
+	root, err := os.OpenRoot(moduleDir)
+	if err != nil {
+		return nil
+	}
+	defer func() { _ = root.Close() }()
+	data, err := root.ReadFile(consts.FilePackage)
 	if err != nil {
 		return nil
 	}
