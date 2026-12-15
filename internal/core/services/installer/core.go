@@ -197,13 +197,13 @@ func finishInstall(
 	if len(options.Args) == 0 {
 		pkg.Lock.CleanRemoved(dependencies)
 	}
-	if err := pkgmanager.SavePackageCurrent(pkg); err != nil {
-		ic.warnSave("package", err)
-	}
-	if err := ic.lockSvc.Save(&pkg.Lock, env.GetCurrentDir()); err != nil {
-		ic.warnSave("lock file", err)
-	}
 
+	// The package and lock files are saved once, after the build: nothing
+	// between here and the end of the install reads them back from disk
+	// (the compiler and the library-path update only read the dependencies'
+	// own boss.json files), and the build itself mutates the in-memory lock
+	// (Changed/Failed flags, recorded artifacts), so an earlier save would
+	// be overwritten by this one anyway.
 	librarypath.UpdateLibraryPath(pkg)
 
 	compiler.Build(pkg, options.Compiler, options.Platform)
@@ -452,8 +452,18 @@ func (ic *installContext) ensureSingleModule(pkg *domain.Package, dep domain.Dep
 		return nil
 	}
 
-	if ic.shouldSkipDependency(dep) {
-		ic.reportSkipped(depName, consts.StatusMsgAlreadyInstalled)
+	// Fast path: a locked install whose dependency is already checked out at
+	// the locked tag with a clean worktree needs no network fetch and no
+	// re-install. This is checked before cloneDependency, which would fetch
+	// the remote for every dependency on every run.
+	//
+	// (The old version-only shouldSkipDependency check was removed: it
+	// skipped on the version number alone, without verifying the checkout
+	// exists, is at the locked ref, or is clean — so it could leave a
+	// missing, modified, or wrong-version checkout in place. The fast path
+	// below verifies all of that.)
+	if ic.checkIfUpToDateFromLock(dep, depName) {
+		ic.reportSkipped(depName, consts.StatusMsgUpToDate)
 		return nil
 	}
 
@@ -535,12 +545,122 @@ func (ic *installContext) cloneDependency(dep domain.Dependency, depName string)
 		ic.reportStatus(depName, "cloning", "🧬 Cloning")
 	}
 
-	err := GetDependencyWithProgress(dep, ic.progress)
+	// Reuse the install context's DependencyManager instead of building a
+	// throwaway one per dependency: the shared in-memory cache is what makes
+	// IsUpdated/WasUpdated actually hit within a run.
+	err := ic.depManager.GetDependencyWithProgress(dep, ic.progress)
 	if err != nil {
 		ic.progress.SetFailed(depName, err)
 		return err
 	}
 	return nil
+}
+
+// checkIfUpToDateFromLock reports whether a locked install can skip a
+// dependency entirely, using only local state: the lock pins a version, the
+// tag for that version is already in the local cache, the module directory
+// is checked out at that tag's commit with a clean worktree, and the
+// artifacts recorded in the lock exist.
+//
+// A clean worktree at the locked commit contains exactly the tree a fresh
+// checkout would produce, so the stored content hash cannot have changed in
+// any way that matters here: any tracked modification or untracked file
+// would make the status dirty, and a deleted untracked file leaves the tree
+// state a fresh checkout produces. That is what lets this check replace the
+// full-directory hash (HashDir) for the already-installed case.
+//
+// This is best-effort: any uncertainty (missing lock entry, missing tag,
+// unresolvable state) returns false and the normal flow runs, including its
+// network fetch. It never applies to updates (LockedVersion off) or to
+// force-updated dependencies, which must consult the remote.
+func (ic *installContext) checkIfUpToDateFromLock(dep domain.Dependency, depName string) bool {
+	if ic.isForceUpdate(dep) || !ic.useLockedVersion {
+		return false
+	}
+
+	locked := ic.rootLocked.GetInstalled(dep)
+	if locked.Version == "" {
+		return false
+	}
+
+	// The requested version wins over the lock (issue #82, ported from
+	// the removed shouldSkipDependency): an explicitly requested version
+	// different from the locked one must not take the fast path, or the
+	// request would be silently ignored. A requested version newer than
+	// the lock also skips the fast path, so a bumped constraint in
+	// boss.json still upgrades on a plain install. Unparseable versions
+	// are conservative: the normal flow resolves them.
+	requested := strings.NewReplacer("^", "", "~", "").Replace(dep.GetVersion())
+	requestedVersion, reqErr := semver.NewVersion(domain.NormalizeFourPartVersion(requested))
+	lockedVersion, lockErr := semver.NewVersion(domain.NormalizeFourPartVersion(locked.Version))
+	if reqErr != nil || lockErr != nil {
+		return false
+	}
+	if lockedVersion.LessThan(requestedVersion) {
+		return false
+	}
+	if ic.isExplicitlyRequested(dep) && !lockedVersion.Equal(requestedVersion) {
+		return false
+	}
+
+	// Both the module checkout and the cache must exist; otherwise the
+	// repository cannot be opened locally and the normal flow must run.
+	// ModuleDir resolves the layout-aware folder name (issue #315): a
+	// flat modules/<lib> folder, falling back to the encoded name.
+	if _, err := os.Stat(paths.ModuleDir(ic.modulesDir, dep)); err != nil {
+		return false
+	}
+	if _, err := os.Stat(filepath.Join(env.GetCacheDir(), dep.HashName())); err != nil {
+		return false
+	}
+
+	repository := git.TryGetRepository(dep)
+	if repository == nil {
+		return false
+	}
+
+	tag := git.GetByTag(repository, locked.Version)
+	if tag == nil {
+		return false
+	}
+	tagCommit, err := git.TagCommitHash(repository, tag)
+	if err != nil {
+		return false
+	}
+
+	wt, err := repository.Worktree()
+	if err != nil {
+		return false
+	}
+	status, err := wt.Status()
+	if err != nil {
+		return false
+	}
+	head, err := repository.Head()
+	if err != nil {
+		return false
+	}
+
+	if head.Hash() != tagCommit || !status.IsClean() {
+		return false
+	}
+	if domain.NeedsVersionUpdate(locked.Version, tag.Name().Short()) {
+		return false
+	}
+	if !ic.lockSvc.ArtifactsExist(ic.rootLocked, dep, ic.modulesDir) {
+		return false
+	}
+
+	msg.Debug("  🛢️ %s already at locked version %s, skipping fetch", depName, locked.Version)
+	return true
+}
+
+// isForceUpdate reports whether the dependency was explicitly listed for a
+// forced update (boss update <dep>).
+func (ic *installContext) isForceUpdate(dep domain.Dependency) bool {
+	return utils.Contains(ic.options.ForceUpdate, dep.Repository) ||
+		utils.Contains(ic.options.ForceUpdate, dep.Name()) ||
+		utils.Contains(ic.options.ForceUpdate, ParseDependency(dep.Name()))
 }
 
 func (ic *installContext) checkIfUpToDate(
@@ -570,6 +690,21 @@ func (ic *installContext) checkIfUpToDate(
 	}
 
 	currentRef := head.Name()
+	locked := ic.rootLocked.GetInstalled(dep)
+
+	// Fast path for tag checkouts: when the resolved reference is a tag, the
+	// worktree is clean, HEAD is already at that tag and the locked version
+	// agrees, the content is exactly the checked-out tree — hashing every
+	// file (NeedUpdate) would only re-prove that. Branch references are
+	// excluded: the ref name alone cannot prove the branch has no new
+	// commits, so branches keep the full check below.
+	if referenceName.IsTag() && referenceName == currentRef && status.IsClean() &&
+		!domain.NeedsVersionUpdate(locked.Version, referenceName.Short()) &&
+		ic.lockSvc.ArtifactsExist(ic.rootLocked, dep, ic.modulesDir) {
+		ic.reportSkipped(depName, consts.StatusMsgUpToDate)
+		return true, nil
+	}
+
 	needsUpdate := ic.lockSvc.NeedUpdate(ic.rootLocked, dep, referenceName.Short(), ic.modulesDir)
 
 	// Files outside mainsrc are pruned after install (issue #150), so git
@@ -660,53 +795,6 @@ func (ic *installContext) reportInstallResult(depName, warning string) {
 // transitive dependency.
 func (ic *installContext) isExplicitlyRequested(dep domain.Dependency) bool {
 	return ic.requestedDeps[strings.ToLower(dep.Name())]
-}
-
-func (ic *installContext) shouldSkipDependency(dep domain.Dependency) bool {
-	if utils.Contains(ic.options.ForceUpdate, dep.Repository) ||
-		utils.Contains(ic.options.ForceUpdate, dep.Name()) ||
-		utils.Contains(ic.options.ForceUpdate, ParseDependency(dep.Name())) {
-		return false
-	}
-
-	if !ic.useLockedVersion {
-		return false
-	}
-
-	installed, exists := ic.rootLocked.Installed[strings.ToLower(dep.GetURL())]
-	if !exists {
-		return false
-	}
-
-	depv := strings.NewReplacer("^", "", "~", "").Replace(dep.GetVersion())
-	requiredVersion, err := semver.NewVersion(domain.NormalizeFourPartVersion(depv))
-	if err != nil {
-		warnMsg := fmt.Sprintf("Error '%s' on get required version. Updating...", err)
-		if !ic.progress.IsEnabled() {
-			msg.Warn("  ⚠️ " + warnMsg)
-		}
-		ic.addWarning(fmt.Sprintf("%s: %s", dep.Name(), warnMsg))
-		return false
-	}
-
-	installedVersion, err := semver.NewVersion(domain.NormalizeFourPartVersion(installed.Version))
-	if err != nil {
-		warnMsg := fmt.Sprintf("Error '%s' on get installed version. Updating...", err)
-		if !ic.progress.IsEnabled() {
-			msg.Warn("  " + warnMsg)
-		}
-		ic.addWarning(fmt.Sprintf("%s: %s", dep.Name(), warnMsg))
-		return false
-	}
-
-	// An explicitly requested version wins over the lock (issue #82): when
-	// the user asked for a different version than the installed one — e.g. a
-	// downgrade — reinstall instead of skipping.
-	if ic.isExplicitlyRequested(dep) && !installedVersion.Equal(requiredVersion) {
-		return false
-	}
-
-	return !installedVersion.LessThan(requiredVersion)
 }
 
 func (ic *installContext) getReferenceName(
@@ -808,7 +896,7 @@ func (ic *installContext) getVersion(
 		}
 	}
 
-	versions := git.GetVersions(ic.config, repository, dep)
+	versions := ic.getVersions(dep, repository)
 	constraints, err := domain.ParseConstraint(dep.GetVersion())
 	if err != nil {
 		warnMsg := fmt.Sprintf("Version constraint '%s' not supported: %s", dep.GetVersion(), err)
@@ -834,6 +922,20 @@ func (ic *installContext) getVersion(
 	return ic.getVersionSemantic(
 		versions,
 		constraints)
+}
+
+// getVersions lists the versions of a dependency. When the dependency was
+// already fetched in this run (cloneDependency runs first and updates the
+// cache), the local refs are current and the list is read without a second
+// network fetch; otherwise it fetches first, as before.
+func (ic *installContext) getVersions(
+	dep domain.Dependency,
+	repository *goGit.Repository,
+) []*plumbing.Reference {
+	if ic.depManager != nil && ic.depManager.WasUpdated(dep) {
+		return git.GetVersionsLocal(repository)
+	}
+	return git.GetVersions(ic.config, repository, dep)
 }
 
 func (ic *installContext) getVersionSemantic(

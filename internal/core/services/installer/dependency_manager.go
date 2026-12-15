@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 
 	goGit "github.com/go-git/go-git/v5"
 	"github.com/hashload/boss/internal/adapters/secondary/filesystem"
@@ -48,6 +49,14 @@ func NewDefaultDependencyManager(config env.ConfigProvider) *DependencyManager {
 		NewDependencyCache(),
 		cache.NewCacheService(filesystem.NewOSFileSystem()),
 	)
+}
+
+// WasUpdated reports whether the dependency was already fetched (cloned or
+// updated) in this session. The install flow uses it to avoid fetching the
+// same repository twice: once in the cache update and again when resolving
+// versions.
+func (dm *DependencyManager) WasUpdated(dep domain.Dependency) bool {
+	return dm.cache.IsUpdated(dep.HashName())
 }
 
 // GetDependency fetches or updates a dependency in cache.
@@ -104,10 +113,23 @@ func (dm *DependencyManager) GetDependencyWithProgress(dep domain.Dependency, pr
 	}
 
 	tagsShortNames := dm.gitClient.GetTagsShortName(repository)
-	if err := dm.cacheService.SaveRepositoryDetails(dep, tagsShortNames); err != nil {
+	if err := dm.saveRepositoryDetailsIfChanged(dep, tagsShortNames); err != nil {
 		msg.Warn("  ⚠️ Failed to cache repository details: %v", err)
 	}
 	return nil
+}
+
+// saveRepositoryDetailsIfChanged persists the repository tag list, but skips
+// the write when the cached entry already lists the same versions: the
+// install flow calls this for every dependency on every run, and rewriting
+// an identical file only churns the cache directory.
+func (dm *DependencyManager) saveRepositoryDetailsIfChanged(dep domain.Dependency, versions []string) error {
+	if cached, err := dm.cacheService.LoadRepositoryData(dep.HashName()); err == nil {
+		if slices.Equal(cached.Versions, versions) {
+			return nil
+		}
+	}
+	return dm.cacheService.SaveRepositoryDetails(dep, versions)
 }
 
 // hasCache checks if a dependency is already cached.

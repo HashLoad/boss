@@ -5,17 +5,22 @@ import (
 	"bytes"
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/go-git/go-billy/v5/osfs"
 	goGit "github.com/go-git/go-git/v5"
 	"github.com/go-git/go-git/v5/plumbing"
+	gitcache "github.com/go-git/go-git/v5/plumbing/cache"
 	"github.com/go-git/go-git/v5/plumbing/object"
+	gitfilesystem "github.com/go-git/go-git/v5/storage/filesystem"
 	"github.com/hashload/boss/internal/core/domain"
 	"github.com/hashload/boss/internal/core/services/tracker"
 	"github.com/hashload/boss/pkg/env"
 	"github.com/hashload/boss/pkg/msg"
+	"github.com/hashload/boss/utils"
 	"github.com/pterm/pterm"
 )
 
@@ -264,7 +269,14 @@ func newLockedInstallContext(dep domain.Dependency, lockedVersion string, explic
 	}
 }
 
-func TestShouldSkipDependency_ExplicitlyRequestedVersionWins(t *testing.T) {
+// TestCheckIfUpToDateFromLock_ExplicitlyRequestedVersionWins ports the
+// #82 coverage of the removed shouldSkipDependency to the fast path:
+// the requested version still wins over the lock, and a requested
+// version newer than the locked one still upgrades instead of skipping.
+// The fixture below only has tags v1.0.0/v1.1.0, so the table uses those.
+func TestCheckIfUpToDateFromLock_ExplicitlyRequestedVersionWins(t *testing.T) {
+	f := newUpToDateFixture(t)
+
 	tests := []struct {
 		name         string
 		requestedVer string
@@ -274,38 +286,43 @@ func TestShouldSkipDependency_ExplicitlyRequestedVersionWins(t *testing.T) {
 	}{
 		// Issue #82: asking for an older version than the installed one must
 		// reinstall instead of silently keeping the installed (latest) one.
+		// Requested versions carry no "v" prefix here on purpose: the
+		// command-line parsing (requestedDependencyName) only recognises
+		// a version without it, so a "v"-prefixed request would not be
+		// recorded as explicitly requested at all (pre-existing behaviour
+		// shared with getVersion's explicit-version check).
 		{
 			name:         "explicit downgrade is not skipped",
 			requestedVer: "1.0.0",
-			installedVer: "2.0.0",
+			installedVer: "v1.1.0",
 			explicit:     true,
 			wantSkip:     false,
 		},
 		{
 			name:         "non-requested newer installed is skipped",
 			requestedVer: "1.0.0",
-			installedVer: "2.0.0",
+			installedVer: "v1.1.0",
 			explicit:     false,
 			wantSkip:     true,
 		},
 		{
 			name:         "explicit same version is skipped",
-			requestedVer: "2.0.0",
-			installedVer: "2.0.0",
+			requestedVer: "1.1.0",
+			installedVer: "v1.1.0",
 			explicit:     true,
 			wantSkip:     true,
 		},
 		{
 			name:         "explicit upgrade is not skipped",
-			requestedVer: "2.0.0",
-			installedVer: "1.0.0",
+			requestedVer: "1.1.0",
+			installedVer: "v1.0.0",
 			explicit:     true,
 			wantSkip:     false,
 		},
 		{
 			name:         "non-requested upgrade is not skipped",
-			requestedVer: "2.0.0",
-			installedVer: "1.0.0",
+			requestedVer: "1.1.0",
+			installedVer: "v1.0.0",
 			explicit:     false,
 			wantSkip:     false,
 		},
@@ -313,16 +330,23 @@ func TestShouldSkipDependency_ExplicitlyRequestedVersionWins(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			dep := domain.ParseDependency("github.com/hashload/horse", tt.requestedVer)
-			ctx := newLockedInstallContext(dep, tt.installedVer, tt.explicit)
-			// shouldSkipDependency looks the installed entry up by URL.
-			ctx.rootLocked.Installed[strings.ToLower(dep.GetURL())] = domain.LockedDependency{
-				Name:    dep.Name(),
-				Version: tt.installedVer,
+			// Check out the locked tag, as a locked install would.
+			if err := f.wt.Checkout(&goGit.CheckoutOptions{Branch: plumbing.NewTagReferenceName(tt.installedVer)}); err != nil {
+				t.Fatalf("Checkout(%s) error = %v", tt.installedVer, err)
 			}
+			defer func() {
+				_ = f.wt.Checkout(&goGit.CheckoutOptions{Branch: plumbing.NewTagReferenceName("v1.0.0")})
+			}()
 
-			if got := ctx.shouldSkipDependency(dep); got != tt.wantSkip {
-				t.Errorf("shouldSkipDependency() = %v, want %v", got, tt.wantSkip)
+			dep := domain.ParseDependency("example.com/test/dep", tt.requestedVer)
+			var args []string
+			if tt.explicit {
+				args = []string{"example.com/test/dep@" + tt.requestedVer}
+			}
+			ctx := f.newContext(tt.installedVer, true, args...)
+
+			if got := ctx.checkIfUpToDateFromLock(dep, dep.Name()); got != tt.wantSkip {
+				t.Errorf("checkIfUpToDateFromLock() = %v, want %v", got, tt.wantSkip)
 			}
 		})
 	}
@@ -398,4 +422,169 @@ func TestGetVersion_ExplicitlyRequestedVersionWins(t *testing.T) {
 	if got := ref.Name().Short(); got != "2.0.0" {
 		t.Errorf("getVersion() = %q, want %q", got, "2.0.0")
 	}
+}
+
+// upToDateFixture is a real on-disk repository in the boss cache/modules
+// layout, checked out at the lightweight tag v1.0.0, with an annotated tag
+// v1.1.0 on the next commit.
+type upToDateFixture struct {
+	dep        domain.Dependency
+	depDir     string
+	wt         *goGit.Worktree
+	newContext func(lockedVersion string, useLocked bool, args ...string) *installContext
+}
+
+func newUpToDateFixture(t *testing.T) *upToDateFixture {
+	t.Helper()
+
+	projDir := t.TempDir()
+	bossHome := t.TempDir()
+	t.Setenv("BOSS_HOME", bossHome)
+	t.Chdir(projDir)
+
+	dep := domain.ParseDependency("example.com/test/dep", "^1.0.0")
+	depDir := filepath.Join(projDir, "modules", dep.Name())
+	cacheDir := filepath.Join(bossHome, "cache", dep.HashName())
+	if err := os.MkdirAll(depDir, 0755); err != nil {
+		t.Fatalf("MkdirAll(depDir) error = %v", err)
+	}
+	if err := os.MkdirAll(cacheDir, 0755); err != nil {
+		t.Fatalf("MkdirAll(cacheDir) error = %v", err)
+	}
+
+	// Repository in the boss layout: objects/refs in the cache dir, worktree
+	// in modules/<dep>.
+	storage := gitfilesystem.NewStorage(osfs.New(cacheDir), gitcache.NewObjectLRUDefault())
+	repo, err := goGit.Init(storage, osfs.New(depDir))
+	if err != nil {
+		t.Fatalf("git.Init() error = %v", err)
+	}
+	wt, err := repo.Worktree()
+	if err != nil {
+		t.Fatalf("Worktree() error = %v", err)
+	}
+	writeFile := func(name, content string) {
+		t.Helper()
+		file, err := wt.Filesystem.Create(name)
+		if err != nil {
+			t.Fatalf("Create(%s) error = %v", name, err)
+		}
+		if _, err = file.Write([]byte(content)); err != nil {
+			t.Fatalf("Write(%s) error = %v", name, err)
+		}
+		if err = file.Close(); err != nil {
+			t.Fatalf("Close(%s) error = %v", name, err)
+		}
+	}
+	commit := func(message string) plumbing.Hash {
+		t.Helper()
+		if _, err := wt.Add("unit.pas"); err != nil {
+			t.Fatalf("Add() error = %v", err)
+		}
+		hash, err := wt.Commit(message, &goGit.CommitOptions{
+			Author: &object.Signature{Name: "test", Email: "test@example.com", When: time.Now()},
+		})
+		if err != nil {
+			t.Fatalf("Commit() error = %v", err)
+		}
+		return hash
+	}
+
+	writeFile("unit.pas", "unit one;\n")
+	commitV1 := commit("v1.0.0")
+	if _, err := repo.CreateTag("v1.0.0", commitV1, nil); err != nil {
+		t.Fatalf("CreateTag(v1.0.0) error = %v", err)
+	}
+	writeFile("unit.pas", "unit one;\n// v1.1 change\n")
+	commitV2 := commit("v1.1.0")
+	if _, err := repo.CreateTag("v1.1.0", commitV2, &goGit.CreateTagOptions{
+		Tagger:  &object.Signature{Name: "test", Email: "test@example.com", When: time.Now()},
+		Message: "release v1.1.0",
+	}); err != nil {
+		t.Fatalf("CreateTag(v1.1.0) error = %v", err)
+	}
+	// Check out the lightweight tag, as a locked install would.
+	if err := wt.Checkout(&goGit.CheckoutOptions{Branch: plumbing.NewTagReferenceName("v1.0.0")}); err != nil {
+		t.Fatalf("Checkout(v1.0.0) error = %v", err)
+	}
+
+	progress := &ProgressTracker{Tracker: tracker.NewNull[DependencyStatus]()}
+	newContext := func(lockedVersion string, useLocked bool, args ...string) *installContext {
+		pkg := &domain.Package{
+			Lock: domain.PackageLock{Installed: map[string]domain.LockedDependency{}},
+		}
+		if lockedVersion != "" {
+			pkg.Lock.Installed[dep.GetKey()] = domain.LockedDependency{
+				Name:    dep.Name(),
+				Version: lockedVersion,
+				Hash:    utils.HashDir(depDir),
+			}
+		}
+		return newInstallContext(env.GlobalConfiguration(), pkg,
+			InstallOptions{LockedVersion: useLocked, Args: args}, progress)
+	}
+
+	return &upToDateFixture{dep: dep, depDir: depDir, wt: wt, newContext: newContext}
+}
+
+// TestCheckIfUpToDateFromLock proves the locked-install fast path skips the
+// fetch only when the checkout is exactly at the locked tag.
+func TestCheckIfUpToDateFromLock(t *testing.T) {
+	f := newUpToDateFixture(t)
+	dep := f.dep
+
+	t.Run("up to date at locked lightweight tag", func(t *testing.T) {
+		ctx := f.newContext("v1.0.0", true)
+		if !ctx.checkIfUpToDateFromLock(dep, dep.Name()) {
+			t.Error("checkIfUpToDateFromLock() should skip a clean checkout at the locked tag")
+		}
+	})
+
+	t.Run("modified file is not up to date", func(t *testing.T) {
+		unitPath := filepath.Join(f.depDir, "unit.pas")
+		if err := os.WriteFile(unitPath, []byte("tampered"), 0644); err != nil {
+			t.Fatalf("WriteFile() error = %v", err)
+		}
+		defer func() { _ = os.WriteFile(unitPath, []byte("unit one;\n"), 0644) }()
+
+		ctx := f.newContext("v1.0.0", true)
+		if ctx.checkIfUpToDateFromLock(dep, dep.Name()) {
+			t.Error("checkIfUpToDateFromLock() should not skip a modified worktree")
+		}
+	})
+
+	t.Run("up to date at locked annotated tag", func(t *testing.T) {
+		if err := f.wt.Checkout(&goGit.CheckoutOptions{Branch: plumbing.NewTagReferenceName("v1.1.0")}); err != nil {
+			t.Fatalf("Checkout(v1.1.0) error = %v", err)
+		}
+		defer func() {
+			_ = f.wt.Checkout(&goGit.CheckoutOptions{Branch: plumbing.NewTagReferenceName("v1.0.0")})
+		}()
+
+		ctx := f.newContext("v1.1.0", true)
+		if !ctx.checkIfUpToDateFromLock(dep, dep.Name()) {
+			t.Error("checkIfUpToDateFromLock() should skip a clean checkout at the locked annotated tag")
+		}
+	})
+
+	t.Run("update mode never takes the fast path", func(t *testing.T) {
+		ctx := f.newContext("v1.0.0", false)
+		if ctx.checkIfUpToDateFromLock(dep, dep.Name()) {
+			t.Error("checkIfUpToDateFromLock() should not skip when LockedVersion is off")
+		}
+	})
+
+	t.Run("locked version without a local tag", func(t *testing.T) {
+		ctx := f.newContext("v9.9.9", true)
+		if ctx.checkIfUpToDateFromLock(dep, dep.Name()) {
+			t.Error("checkIfUpToDateFromLock() should not skip when the locked tag is not cached")
+		}
+	})
+
+	t.Run("dependency not in lock", func(t *testing.T) {
+		ctx := f.newContext("", true)
+		if ctx.checkIfUpToDateFromLock(dep, dep.Name()) {
+			t.Error("checkIfUpToDateFromLock() should not skip a dependency missing from the lock")
+		}
+	})
 }
