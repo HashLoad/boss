@@ -308,8 +308,6 @@ For example, to specify acceptable version ranges up to 1.0.4, use the following
 
 The `boss.json` file is the manifest for your Delphi/Lazarus project. It contains metadata, dependencies, build configuration, and custom scripts.
 
-> **Developer guides:** [Publishing a Package for Boss](docs/publishing-a-package.md) — how to make your library installable by others. [boss-lock.json](docs/boss-lock.md) — the lock file format, including how the `hash` fields are built.
-
 ### Complete Structure
 
 Here's a comprehensive example showing all available fields:
@@ -322,6 +320,10 @@ Here's a comprehensive example showing all available fields:
   "homepage": "https://github.com/myuser/my-project",
   "mainsrc": "src/",
   "browsingpath": "src/;libs/",
+  "setup": [
+    { "dir": "src/win32", "platforms": ["Win32"] },
+    { "dir": "src/win64", "platforms": ["Win64"] }
+  ],
   "projects": [
     "MyProject.dproj",
     "MyPackage.dproj"
@@ -383,6 +385,22 @@ Here's a comprehensive example showing all available fields:
 - **`browsingpath`** (optional): Additional paths for IDE browsing (semicolon-separated).
   ```json
   "browsingpath": "src/;src/controllers/;src/models/"
+  ```
+
+- **`setup`** (optional): Per-platform source directories, for packages whose
+  compiled files (e.g. `.dcu`) differ per platform but share the same file
+  names. Each entry maps a directory to the platforms it applies to; Boss
+  registers the directory in the search path only for those platforms (the
+  platform's `PropertyGroup` in the `.dproj` and the compiler search path
+  for that platform's build). Directories declared here are not added to the
+  shared base search path. An entry with no `platforms` applies to every
+  platform. Packages without `setup` behave exactly as before.
+  ```json
+  "setup": [
+    { "dir": "src/win32", "platforms": ["Win32"] },
+    { "dir": "src/win64", "platforms": ["Win64"] },
+    { "dir": "src/android", "platforms": ["Android", "Android64"] }
+  ]
   ```
 
 #### Build Configuration

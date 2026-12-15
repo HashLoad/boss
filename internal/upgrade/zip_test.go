@@ -2,11 +2,11 @@
 package upgrade
 
 import (
+	"archive/tar"
 	"archive/zip"
-	"fmt"
+	"compress/gzip"
 	"os"
 	"path/filepath"
-	"runtime"
 	"testing"
 )
 
@@ -39,9 +39,10 @@ func TestReadFileFromZip_ValidZip(t *testing.T) {
 	tempDir := t.TempDir()
 	zipPath := filepath.Join(tempDir, "test.zip")
 
-	// Create a valid zip file with expected structure
+	// Create a valid zip file with expected structure: the binary at the
+	// archive root, as produced by GoReleaser
 	expectedContent := []byte("test content")
-	assetPath := fmt.Sprintf("%s-%s/boss", runtime.GOOS, runtime.GOARCH)
+	assetPath := binaryName()
 
 	zipFile, err := os.Create(zipPath)
 	if err != nil {
@@ -140,5 +141,54 @@ func TestReadFileFromTargz_InvalidFile(t *testing.T) {
 	_, err = readFileFromTargz(file, "test.tar.gz")
 	if err == nil {
 		t.Error("readFileFromTargz() should return error for invalid targz")
+	}
+}
+
+// TestReadFileFromTargz_ValidTargz tests reading from a valid tar.gz file.
+func TestReadFileFromTargz_ValidTargz(t *testing.T) {
+	tempDir := t.TempDir()
+	tarPath := filepath.Join(tempDir, "test.tar.gz")
+
+	// Create a valid tar.gz file with the binary at the archive root,
+	// as produced by GoReleaser
+	expectedContent := []byte("test content")
+
+	tarFile, err := os.Create(tarPath)
+	if err != nil {
+		t.Fatalf("Failed to create tar.gz file: %v", err)
+	}
+
+	gzipWriter := gzip.NewWriter(tarFile)
+	tarWriter := tar.NewWriter(gzipWriter)
+	err = tarWriter.WriteHeader(&tar.Header{
+		Name: binaryName(),
+		Mode: 0o755,
+		Size: int64(len(expectedContent)),
+	})
+	if err != nil {
+		t.Fatalf("Failed to write tar header: %v", err)
+	}
+	_, err = tarWriter.Write(expectedContent)
+	if err != nil {
+		t.Fatalf("Failed to write to tar.gz: %v", err)
+	}
+	tarWriter.Close()
+	gzipWriter.Close()
+	tarFile.Close()
+
+	// Now read from it
+	file, err := os.Open(tarPath)
+	if err != nil {
+		t.Fatalf("Failed to open tar.gz: %v", err)
+	}
+	defer file.Close()
+
+	content, err := readFileFromTargz(file, "test.tar.gz")
+	if err != nil {
+		t.Fatalf("readFileFromTargz() error: %v", err)
+	}
+
+	if string(content) != string(expectedContent) {
+		t.Errorf("readFileFromTargz() content mismatch: got %s, want %s", content, expectedContent)
 	}
 }

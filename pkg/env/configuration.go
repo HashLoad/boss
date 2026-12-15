@@ -34,6 +34,11 @@ type Configuration struct {
 	ConfigVersion       int64            `json:"config_version"`
 	GitEmbedded         bool             `json:"git_embedded"`
 	GitShallow          bool             `json:"git_shallow,omitempty"`
+	// Aliases maps a short project name to the repository URL it stands for,
+	// so `boss install <alias>` works like `boss install <url>`.
+	// An alias wins over the built-in github.com/hashload/ fallback for a
+	// bare name. Managed with `boss config alias add|list|remove`.
+	Aliases map[string]string `json:"aliases,omitempty"`
 
 	Advices struct {
 		SetupPath bool `json:"setup_path,omitempty"`
@@ -144,6 +149,16 @@ func usesSSHTransport(rawURL string) bool {
 	}
 }
 
+// ResolveAlias returns the repository URL registered for a project alias.
+// The second return value reports whether the alias exists.
+func (c *Configuration) ResolveAlias(name string) (string, bool) {
+	if c == nil || c.Aliases == nil {
+		return "", false
+	}
+	url, ok := c.Aliases[name]
+	return url, ok
+}
+
 // GetAuthForURL returns the authentication method for a repository, but only
 // when the stored credential fits the transport rawURL will use.
 //
@@ -242,6 +257,7 @@ func makeDefault(configPath string) *Configuration {
 		Key:                 crypto.Md5MachineID(),
 		GitEmbedded:         true,
 		GitShallow:          false, // Default to full clone for compatibility
+		Aliases:             make(map[string]string),
 	}
 }
 

@@ -156,13 +156,15 @@ func isOutdated(dependency domain.Dependency, version string) (dependencyStatus,
 		return updated, ""
 	}
 	//TODO: Check if the branch is outdated by comparing the hash
-	locked, err := semver.NewVersion(version)
+	// The locked version is the tag short name (e.g. "v0.1.0.1"); four-part
+	// versions (Major.Minor.Patch.Build) are compared as their three-part base.
+	locked, err := semver.NewVersion(domain.NormalizeFourPartVersion(version))
 	if err != nil {
 		return usingBranch, ""
 	}
-	constraint, _ := semver.NewConstraint(dependency.GetVersion())
+	constraint, _ := semver.NewConstraint(domain.NormalizeFourPartVersion(dependency.GetVersion()))
 	for _, value := range info.Versions {
-		version, err := semver.NewVersion(value)
+		version, err := semver.NewVersion(domain.NormalizeFourPartVersion(value))
 		if err == nil && version.GreaterThan(locked) && constraint.Check(version) {
 			return outdated, version.String()
 		}

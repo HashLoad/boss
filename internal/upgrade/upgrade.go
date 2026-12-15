@@ -41,7 +41,7 @@ func BossUpgrade(preRelease bool) error {
 		return errors.New("no asset found")
 	}
 
-	if *asset.Name == version.Get().Version {
+	if release.GetTagName() == version.Get().Version {
 		msg.Info(consts.StatusMsgAlreadyUpToDate)
 		return nil
 	}
@@ -82,12 +82,43 @@ func apply(buff []byte) error {
 	})
 }
 
-// getAssetName returns the asset name.
+// goosWindows is the GOOS value for Windows, shared by the GoReleaser
+// asset naming and the archive layout below.
+const goosWindows = "windows"
+
+// getAssetName returns the release asset name as produced by GoReleaser
+// (see the name_template in .goreleaser.yaml).
 func getAssetName() string {
-	ext := "zip"
-	if runtime.GOOS != "windows" {
-		ext = "tar.gz"
+	ext := "tar.gz"
+	if runtime.GOOS == goosWindows {
+		ext = "zip"
 	}
 
-	return fmt.Sprintf("boss-%s-%s.%s", runtime.GOOS, runtime.GOARCH, ext)
+	return fmt.Sprintf("boss_%s_%s.%s", goReleaserOS(runtime.GOOS), goReleaserArch(runtime.GOARCH), ext)
+}
+
+// goReleaserOS maps runtime.GOOS to the title-cased OS used in GoReleaser asset names.
+func goReleaserOS(goos string) string {
+	switch goos {
+	case goosWindows:
+		return "Windows"
+	case "darwin":
+		return "Darwin"
+	case "linux":
+		return "Linux"
+	default:
+		return goos
+	}
+}
+
+// goReleaserArch maps runtime.GOARCH to the arch used in GoReleaser asset names.
+func goReleaserArch(goarch string) string {
+	switch goarch {
+	case "amd64":
+		return "x86_64"
+	case "386":
+		return "i386"
+	default:
+		return goarch
+	}
 }

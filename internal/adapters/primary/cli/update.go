@@ -16,6 +16,7 @@ import (
 // updateCmdRegister registers the update command.
 func updateCmdRegister(root *cobra.Command) {
 	var selectMode bool
+	var quiet bool
 
 	var updateCmd = &cobra.Command{
 		Use:     "update",
@@ -26,26 +27,31 @@ func updateCmdRegister(root *cobra.Command) {
   boss update
 
   Select specific dependencies to update:
-  boss update --select`,
+  boss update --select
+
+  Update quietly, printing only errors and a final summary:
+  boss update --quiet`,
 		Run: func(_ *cobra.Command, args []string) {
 			if selectMode {
-				updateWithSelect()
+				updateWithSelect(quiet)
 			} else {
 				installer.InstallModules(installer.InstallOptions{
 					Args:          args,
 					LockedVersion: false,
 					NoSave:        false,
+					Quiet:         quiet,
 				})
 			}
 		},
 	}
 
 	updateCmd.Flags().BoolVarP(&selectMode, "select", "s", false, "select dependencies to update")
+	updateCmd.Flags().BoolVarP(&quiet, "quiet", "q", false, "suppress output, print only errors and a final summary")
 	root.AddCommand(updateCmd)
 }
 
 // updateWithSelect updates the selected dependencies.
-func updateWithSelect() {
+func updateWithSelect(quiet bool) {
 	pkg, err := pkgmanager.LoadPackage()
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -102,11 +108,13 @@ func updateWithSelect() {
 		}
 	}
 
+	msg.SetQuietMode(quiet)
 	msg.Info("Updating %d dependencies...\n", len(selectedDeps))
 	installer.InstallModules(installer.InstallOptions{
 		Args:          selectedDeps,
 		LockedVersion: true,
 		NoSave:        false,
 		ForceUpdate:   selectedDeps,
+		Quiet:         quiet,
 	})
 }

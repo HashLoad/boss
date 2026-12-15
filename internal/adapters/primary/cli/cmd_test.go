@@ -109,6 +109,92 @@ func TestInstallCommand(t *testing.T) {
 	if noSaveFlag == nil {
 		t.Error("Install command should have --no-save flag")
 	}
+
+	quietFlag := installCmd.Flags().Lookup("quiet")
+	if quietFlag == nil {
+		t.Fatal("Install command should have --quiet flag")
+	}
+	if quietFlag.Shorthand != "q" {
+		t.Errorf("Install --quiet flag should have -q shorthand, got %q", quietFlag.Shorthand)
+	}
+	if quietFlag.DefValue != "false" {
+		t.Errorf("Install --quiet flag should default to false, got %q", quietFlag.DefValue)
+	}
+}
+
+// TestInstallQuietFlagParsing tests that -q/--quiet parses to true.
+func TestInstallQuietFlagParsing(t *testing.T) {
+	for _, args := range [][]string{{"-q"}, {"--quiet"}} {
+		root := &cobra.Command{Use: "boss"}
+		installCmdRegister(root)
+		installCmd := findCommand(root, "install")
+		if installCmd == nil {
+			t.Fatal("Install command not found")
+		}
+
+		if err := installCmd.ParseFlags(args); err != nil {
+			t.Fatalf("ParseFlags(%v) should not error: %v", args, err)
+		}
+
+		quiet, err := installCmd.Flags().GetBool("quiet")
+		if err != nil {
+			t.Fatalf("GetBool(quiet) should not error: %v", err)
+		}
+		if !quiet {
+			t.Errorf("ParseFlags(%v) should set quiet to true", args)
+		}
+	}
+}
+
+// TestUpdateCommand tests the update command registration.
+func TestUpdateCommand(t *testing.T) {
+	root := &cobra.Command{Use: "boss"}
+	updateCmdRegister(root)
+
+	updateCmd := findCommand(root, "update")
+	if updateCmd == nil {
+		t.Fatal("Update command not found")
+	}
+
+	hasUpAlias := false
+	for _, alias := range updateCmd.Aliases {
+		if alias == "up" {
+			hasUpAlias = true
+			break
+		}
+	}
+	if !hasUpAlias {
+		t.Error("Update command should have 'up' alias")
+	}
+
+	selectFlag := updateCmd.Flags().Lookup("select")
+	if selectFlag == nil {
+		t.Error("Update command should have --select flag")
+	} else if selectFlag.Shorthand != "s" {
+		t.Errorf("Update --select flag should have -s shorthand, got %q", selectFlag.Shorthand)
+	}
+
+	quietFlag := updateCmd.Flags().Lookup("quiet")
+	if quietFlag == nil {
+		t.Fatal("Update command should have --quiet flag")
+	}
+	if quietFlag.Shorthand != "q" {
+		t.Errorf("Update --quiet flag should have -q shorthand, got %q", quietFlag.Shorthand)
+	}
+	if quietFlag.DefValue != "false" {
+		t.Errorf("Update --quiet flag should default to false, got %q", quietFlag.DefValue)
+	}
+
+	if err := updateCmd.ParseFlags([]string{"-q"}); err != nil {
+		t.Fatalf("ParseFlags(-q) should not error: %v", err)
+	}
+	quiet, err := updateCmd.Flags().GetBool("quiet")
+	if err != nil {
+		t.Fatalf("GetBool(quiet) should not error: %v", err)
+	}
+	if !quiet {
+		t.Error("ParseFlags(-q) should set quiet to true")
+	}
 }
 
 // TestCommandHelp tests that commands have proper help text.

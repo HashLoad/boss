@@ -22,6 +22,9 @@ type InstallOptions struct {
 	Platform      string
 	Strict        bool
 	ForceUpdate   []string
+	// Quiet suppresses intermediate output: no progress tracker and no
+	// per-dependency lines, only errors and a single final summary.
+	Quiet bool
 }
 
 // createLockService creates a new lock service instance.
@@ -43,7 +46,7 @@ func InstallModules(options InstallOptions) {
 	}
 
 	if env.GetGlobal() {
-		GlobalInstall(env.GlobalConfiguration(), options.Args, pkg, options.LockedVersion, options.NoSave)
+		GlobalInstall(env.GlobalConfiguration(), options, pkg)
 	} else {
 		LocalInstall(env.GlobalConfiguration(), options, pkg)
 	}

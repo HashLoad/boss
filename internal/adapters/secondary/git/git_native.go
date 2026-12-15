@@ -87,6 +87,9 @@ func doClone(dep domain.Dependency) error {
 		return err
 	}
 
+	// Keep only mainsrc (plus boss.json) in the module directory (issue #150).
+	PruneToMainSrc(dep)
+
 	_ = os.Remove(filepath.Join(dirModule, ".git"))
 	return nil
 }
@@ -126,6 +129,10 @@ func getWrapperFetch(dep domain.Dependency) error {
 	if err := initSubmodulesNative(dep); err != nil {
 		return err
 	}
+
+	// A reset --hard restores files a previous prune removed; prune again
+	// so only mainsrc (plus boss.json) stays in the module (issue #150).
+	PruneToMainSrc(dep)
 
 	_ = os.Remove(filepath.Join(dirModule, ".git"))
 	return nil
