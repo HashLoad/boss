@@ -2,10 +2,16 @@
 package installer
 
 import (
+	"bytes"
+	"errors"
+	"os"
 	"testing"
 
 	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/hashload/boss/internal/core/domain"
+	"github.com/hashload/boss/internal/core/services/tracker"
+	"github.com/hashload/boss/pkg/msg"
+	"github.com/pterm/pterm"
 )
 
 func TestCollectAllDependencies(t *testing.T) {
@@ -166,5 +172,70 @@ func TestGetVersionSemantic_FourPartTags(t *testing.T) {
 				t.Errorf("getVersionSemantic() = %q, want %q", got.Name().Short(), tt.wantTag)
 			}
 		})
+	}
+}
+
+func TestInstallContext_ReportCounts(t *testing.T) {
+	// Quiet mode keeps the per-dependency lines out of the test output.
+	msg.SetQuietMode(true)
+	defer msg.SetQuietMode(false)
+
+	ctx := &installContext{
+		progress: &ProgressTracker{
+			Tracker: tracker.NewNull[DependencyStatus](),
+		},
+		warnings: make([]string, 0),
+	}
+
+	ctx.reportSkipped("dep-a", "already installed")
+	ctx.reportSkipped("dep-b", "up to date")
+	ctx.reportInstallResult("dep-c", "")
+	ctx.reportInstallResult("dep-d", "platform not supported")
+
+	if ctx.skipped != 2 {
+		t.Errorf("Expected 2 skipped, got %d", ctx.skipped)
+	}
+	if ctx.installed != 2 {
+		t.Errorf("Expected 2 installed, got %d", ctx.installed)
+	}
+	if len(ctx.warnings) != 1 {
+		t.Fatalf("Expected 1 accumulated warning, got %d", len(ctx.warnings))
+	}
+}
+
+func TestInstallContext_WarnSave_QuietAccumulates(t *testing.T) {
+	ctx := &installContext{
+		options:  InstallOptions{Quiet: true},
+		warnings: make([]string, 0),
+	}
+
+	ctx.warnSave("package", errors.New("disk full"))
+
+	if len(ctx.warnings) != 1 {
+		t.Fatalf("Expected 1 accumulated warning, got %d", len(ctx.warnings))
+	}
+	if ctx.warnings[0] != "Failed to save package: disk full" {
+		t.Errorf("Unexpected warning: %q", ctx.warnings[0])
+	}
+}
+
+func TestDoInstall_Quiet_NoDependencies(t *testing.T) {
+	// Capture pterm output so the summary line does not leak into test output.
+	buf := &bytes.Buffer{}
+	pterm.SetDefaultOutput(buf)
+	defer pterm.SetDefaultOutput(os.Stdout)
+
+	pkg := &domain.Package{}
+	if err := DoInstall(nil, InstallOptions{Quiet: true}, pkg); err != nil {
+		t.Fatalf("DoInstall with no dependencies should return nil, got %v", err)
+	}
+	if msg.IsQuietMode() {
+		t.Error("DoInstall should restore quiet mode to off on return")
+	}
+	if buf.Len() == 0 {
+		t.Error("Expected the one-line summary in quiet mode")
+	}
+	if !bytes.Contains(buf.Bytes(), []byte("No dependencies to install")) {
+		t.Errorf("Expected summary to mention no dependencies, got %q", buf.String())
 	}
 }

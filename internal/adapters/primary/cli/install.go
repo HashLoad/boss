@@ -12,6 +12,7 @@ func installCmdRegister(root *cobra.Command) {
 	var compilerVersion string
 	var platform string
 	var strict bool
+	var quiet bool
 
 	var installCmd = &cobra.Command{
 		Use:     "install",
@@ -31,7 +32,10 @@ func installCmdRegister(root *cobra.Command) {
   boss install --compiler=35.0
 
   Install using a specific platform:
-  boss install --platform=Win64`,
+  boss install --platform=Win64
+
+  Install quietly, printing only errors and a final summary:
+  boss install --quiet`,
 		Run: func(_ *cobra.Command, args []string) {
 			installer.InstallModules(installer.InstallOptions{
 				Args:          args,
@@ -40,6 +44,7 @@ func installCmdRegister(root *cobra.Command) {
 				Compiler:      compilerVersion,
 				Platform:      platform,
 				Strict:        strict,
+				Quiet:         quiet,
 			})
 		},
 	}
@@ -49,4 +54,5 @@ func installCmdRegister(root *cobra.Command) {
 	installCmd.Flags().StringVar(&compilerVersion, "compiler", "", "compiler version to use")
 	installCmd.Flags().StringVar(&platform, "platform", "", "platform to use (e.g., Win32, Win64)")
 	installCmd.Flags().BoolVar(&strict, "strict", false, "strict mode for compiler selection")
+	installCmd.Flags().BoolVarP(&quiet, "quiet", "q", false, "suppress output, print only errors and a final summary")
 }

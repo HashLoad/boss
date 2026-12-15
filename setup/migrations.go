@@ -131,7 +131,11 @@ func cleanup() {
 		return
 	}
 
-	installer.GlobalInstall(env.GlobalConfiguration(), []string{}, modules, false, false)
+	installer.GlobalInstall(env.GlobalConfiguration(), installer.InstallOptions{
+		Args:          []string{},
+		LockedVersion: false,
+		NoSave:        false,
+	}, modules)
 	env.SetInternal(true)
 }
 

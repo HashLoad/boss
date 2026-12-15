@@ -137,10 +137,16 @@ func (m *Messenger) Err(msg string, args ...any) {
 		m.progressTracker = nil
 	}
 
+	// Errors are always visible, even in quiet mode, but quiet mode is
+	// restored afterwards so the rest of the run stays quiet instead of
+	// being permanently disabled by the first error.
+	wasQuiet := m.quietMode
 	m.quietMode = false
 
 	m.print(pterm.Error.MessageStyle, msg, args...)
 	m.hasError = true
+
+	m.quietMode = wasQuiet
 }
 
 // Warn prints a warning message.
@@ -149,12 +155,14 @@ func (m *Messenger) Warn(msg string, args ...any) {
 		return
 	}
 
-	wasQuiet := m.quietMode
-	m.quietMode = false
+	// In quiet mode warnings are suppressed here. Callers that need them
+	// (e.g. the installer) accumulate them and show them in the final
+	// summary instead.
+	if m.quietMode {
+		return
+	}
 
 	m.print(pterm.Warning.MessageStyle, msg, args...)
-
-	m.quietMode = wasQuiet
 }
 
 // Info prints an informational message.
@@ -162,7 +170,7 @@ func (m *Messenger) Info(msg string, args ...any) {
 	if m.logLevel < INFO {
 		return
 	}
-	if m.quietMode && m.logLevel < DEBUG {
+	if m.quietMode {
 		return
 	}
 	m.print(nil, msg, args...)
@@ -173,7 +181,7 @@ func (m *Messenger) Success(msg string, args ...any) {
 	if m.logLevel < INFO {
 		return
 	}
-	if m.quietMode && m.logLevel < DEBUG {
+	if m.quietMode {
 		return
 	}
 	m.print(pterm.Success.MessageStyle, msg, args...)
@@ -182,6 +190,9 @@ func (m *Messenger) Success(msg string, args ...any) {
 // Debug prints a debug message.
 func (m *Messenger) Debug(msg string, args ...any) {
 	if m.logLevel < DEBUG {
+		return
+	}
+	if m.quietMode {
 		return
 	}
 	m.print(pterm.Debug.MessageStyle, msg, args...)
@@ -229,6 +240,18 @@ func (m *Messenger) HasErrored() bool {
 // SetQuietMode sets the quiet mode flag.
 func SetQuietMode(quiet bool) {
 	defaultMsg.SetQuietMode(quiet)
+}
+
+// IsQuietMode returns true if quiet mode is enabled.
+func IsQuietMode() bool {
+	return defaultMsg.IsQuietMode()
+}
+
+// IsQuietMode returns true if quiet mode is enabled.
+func (m *Messenger) IsQuietMode() bool {
+	m.Lock()
+	defer m.Unlock()
+	return m.quietMode
 }
 
 // SetQuietMode sets the quiet mode flag.

@@ -101,7 +101,11 @@ func installModules(modules []string) {
 	env.GlobalConfiguration().LastInternalUpdate = time.Now()
 	env.GlobalConfiguration().SaveConfiguration()
 
-	installer.GlobalInstall(env.GlobalConfiguration(), modules, pkg, false, false)
+	installer.GlobalInstall(env.GlobalConfiguration(), installer.InstallOptions{
+		Args:          modules,
+		LockedVersion: false,
+		NoSave:        false,
+	}, pkg)
 	moveBptIdentifier()
 }
 
