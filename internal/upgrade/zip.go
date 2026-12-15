@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path"
 	"runtime"
 	"strings"
 )
@@ -28,6 +27,15 @@ func getAssetFromFile(file *os.File, assetName string) ([]byte, error) {
 	return readFileFromTargz(file, assetName)
 }
 
+// binaryName returns the name of the boss binary inside the release archive.
+// GoReleaser places the binary at the archive root.
+func binaryName() string {
+	if runtime.GOOS == "windows" {
+		return "boss.exe"
+	}
+	return "boss"
+}
+
 // readFileFromZip reads the file from the zip.
 func readFileFromZip(file *os.File, assetName string, stat os.FileInfo) ([]byte, error) {
 	reader, err := zip.NewReader(file, stat.Size())
@@ -35,10 +43,8 @@ func readFileFromZip(file *os.File, assetName string, stat os.FileInfo) ([]byte,
 		return nil, fmt.Errorf("failed to create zip reader: %w", err)
 	}
 
-	filePreffix := path.Join(fmt.Sprintf("%s-%s", runtime.GOOS, runtime.GOARCH), "boss")
-
 	for _, file := range reader.File {
-		if strings.HasPrefix(file.Name, filePreffix) {
+		if file.Name == binaryName() {
 			rc, err := file.Open()
 			if err != nil {
 				return nil, fmt.Errorf("failed to open file: %w", err)
@@ -62,8 +68,6 @@ func readFileFromTargz(file *os.File, assetName string) ([]byte, error) {
 
 	tarReader := tar.NewReader(gzipReader)
 
-	filePreffix := path.Join(fmt.Sprintf("%s-%s", runtime.GOOS, runtime.GOARCH), "boss")
-
 	for {
 		header, err := tarReader.Next()
 		if err == io.EOF {
@@ -73,7 +77,7 @@ func readFileFromTargz(file *os.File, assetName string) ([]byte, error) {
 			return nil, fmt.Errorf("failed to read tar header: %w", err)
 		}
 
-		if strings.HasPrefix(header.Name, filePreffix) {
+		if header.Name == binaryName() {
 			return io.ReadAll(tarReader)
 		}
 	}
