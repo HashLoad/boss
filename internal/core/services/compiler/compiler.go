@@ -66,7 +66,8 @@ func saveLoadOrder(queue *domain.NodeQueue) error {
 }
 
 func buildOrderedPackages(pkg *domain.Package, selectedCompiler *compilerselector.SelectedCompiler) {
-	_ = pkgmanager.SavePackageCurrent(pkg)
+	// No save here: DoInstall saves boss.json/boss.lock.json once, after
+	// the build, and nothing during the build reads them back from disk.
 	queue := loadOrderGraph(pkg)
 	packageNames := extractPackageNames(pkg)
 
