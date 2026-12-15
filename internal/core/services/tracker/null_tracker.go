@@ -35,3 +35,12 @@ func (n *NullTracker[S]) GetStatus(string) (S, bool) {
 
 // Count always returns 0.
 func (n *NullTracker[S]) Count() int { return 0 }
+
+// Snapshot always returns nil.
+func (n *NullTracker[S]) Snapshot() []ItemProgress[S] { return nil }
+
+// IsPlain always returns false.
+func (n *NullTracker[S]) IsPlain() bool { return false }
+
+// RenderCount always returns 0.
+func (n *NullTracker[S]) RenderCount() int { return 0 }

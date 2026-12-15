@@ -47,6 +47,13 @@ type Messenger struct {
 	hasError        bool
 	quietMode       bool
 	progressTracker Stoppable
+	// deferredHandler, when set, receives Warn/Err messages instead of
+	// printing them. The installer sets it while a progress tracker owns
+	// the terminal, so warnings and non-fatal errors accumulate and are
+	// shown in the final summary instead of printing over the tracker.
+	// It receives the unformatted message and its args so the handler
+	// formats them, exactly like print does.
+	deferredHandler func(string, ...any)
 
 	logLevel logLevel
 }
@@ -132,6 +139,16 @@ func (m *Messenger) Err(msg string, args ...any) {
 		return
 	}
 
+	// While a progress tracker owns the terminal, the message is deferred
+	// instead of stopping the tracker and printing over it. The caller
+	// shows deferred messages in its final summary; fatal errors still
+	// abort through Die, which bypasses the handler.
+	if m.deferredHandler != nil {
+		m.deferredHandler(msg, args...)
+		m.hasError = true
+		return
+	}
+
 	if m.progressTracker != nil {
 		m.progressTracker.Stop()
 		m.progressTracker = nil
@@ -152,6 +169,16 @@ func (m *Messenger) Err(msg string, args ...any) {
 // Warn prints a warning message.
 func (m *Messenger) Warn(msg string, args ...any) {
 	if m.logLevel < WARN {
+		return
+	}
+
+	// While a progress tracker owns the terminal, the message is deferred
+	// instead of printing over the tracker. The caller shows deferred
+	// messages in its final summary. The deferred check runs before the
+	// quiet early-return below, so deferred warnings still accumulate
+	// in quiet mode instead of being silently dropped.
+	if m.deferredHandler != nil {
+		m.deferredHandler(msg, args...)
 		return
 	}
 
@@ -198,9 +225,14 @@ func (m *Messenger) Debug(msg string, args ...any) {
 	m.print(pterm.Debug.MessageStyle, msg, args...)
 }
 
-// Die prints an error message and exits the program.
+// Die prints an error message and exits the program. A fatal error is
+// always visible immediately, so it bypasses any deferred handler: the
+// handler would otherwise swallow the message and exit without showing it.
 func (m *Messenger) Die(msg string, args ...any) {
+	handler := m.deferredHandler
+	m.deferredHandler = nil
 	m.Err(msg, args...)
+	m.deferredHandler = handler
 	os.Exit(m.exitStatus)
 }
 
@@ -258,6 +290,20 @@ func (m *Messenger) IsQuietMode() bool {
 func (m *Messenger) SetQuietMode(quiet bool) {
 	m.Lock()
 	m.quietMode = quiet
+	m.Unlock()
+}
+
+// SetDeferredHandler sets the handler that receives Warn/Err messages
+// instead of printing them. Pass nil to print messages normally again.
+func SetDeferredHandler(handler func(string, ...any)) {
+	defaultMsg.SetDeferredHandler(handler)
+}
+
+// SetDeferredHandler sets the handler that receives Warn/Err messages
+// instead of printing them. Pass nil to print messages normally again.
+func (m *Messenger) SetDeferredHandler(handler func(string, ...any)) {
+	m.Lock()
+	m.deferredHandler = handler
 	m.Unlock()
 }
 

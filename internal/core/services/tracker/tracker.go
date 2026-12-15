@@ -4,15 +4,29 @@ package tracker
 
 import (
 	"fmt"
+	"io"
+	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
+	"github.com/mattn/go-isatty"
 	"github.com/pterm/pterm"
 )
 
 // NamePadding is the standard padding for item names in the tracker display.
 const NamePadding = 30
+
+// DefaultMinRenderInterval is the minimum time between two live renders.
+// Status changes that arrive faster than this are coalesced: the newest
+// state is kept and drawn by the next render, or by Stop.
+const DefaultMinRenderInterval = 100 * time.Millisecond
+
+// ansiEscape matches the ANSI escape sequences pterm emits for colors and
+// styles, so plain (non-TTY) output can be printed without them.
+var ansiEscape = regexp.MustCompile("\x1b\\[[0-9;]*[a-zA-Z]")
 
 // StatusFormatter defines how a status should be displayed.
 type StatusFormatter struct {
@@ -32,21 +46,47 @@ type ItemProgress[S comparable] struct {
 
 // BaseTracker provides a generic, thread-safe progress tracking implementation.
 // It uses generics to support different status types while sharing common logic.
+//
+// When stdout is a terminal, items are redrawn in place with an area printer.
+// When stdout is not a terminal (pipe, file, CI log), the area printer is
+// not started: every rewrite would otherwise become new lines in the log.
+// Instead the tracker only records state and Stop prints one plain line per
+// item with its final result.
 type BaseTracker[S comparable] struct {
 	items         map[string]*ItemProgress[S]
 	area          *pterm.AreaPrinter
 	mu            sync.Mutex
 	enabled       bool
 	stopped       bool
+	started       bool
 	order         []string
 	defaultStatus S
 	statusConfig  StatusConfig[S]
+
+	out               io.Writer
+	plain             bool
+	minRenderInterval time.Duration
+	lastRender        time.Time
+	lastContent       string
+	pendingRender     bool
+	renderCount       int
+	// ticker flushes throttled updates at most once per interval, so a
+	// long-running phase (e.g. a download) is actually shown while it
+	// runs instead of only when the next phase starts.
+	ticker *time.Ticker
+	done   chan struct{}
 }
 
 // Config holds configuration for creating a new BaseTracker.
 type Config[S comparable] struct {
 	DefaultStatus S
 	StatusConfig  StatusConfig[S]
+	// Output receives the final plain lines when stdout is not a terminal.
+	// It defaults to os.Stdout.
+	Output io.Writer
+	// MinRenderInterval overrides DefaultMinRenderInterval. Values <= 0
+	// select the default.
+	MinRenderInterval time.Duration
 }
 
 // New creates a new BaseTracker with the given items and configuration.
@@ -55,12 +95,25 @@ func New[S comparable](itemNames []string, config Config[S]) *BaseTracker[S] {
 		return &BaseTracker[S]{enabled: false}
 	}
 
+	out := config.Output
+	if out == nil {
+		out = os.Stdout
+	}
+
+	interval := config.MinRenderInterval
+	if interval <= 0 {
+		interval = DefaultMinRenderInterval
+	}
+
 	bt := &BaseTracker[S]{
-		items:         make(map[string]*ItemProgress[S]),
-		order:         make([]string, 0, len(itemNames)),
-		enabled:       true,
-		defaultStatus: config.DefaultStatus,
-		statusConfig:  config.StatusConfig,
+		items:             make(map[string]*ItemProgress[S]),
+		order:             make([]string, 0, len(itemNames)),
+		enabled:           true,
+		defaultStatus:     config.DefaultStatus,
+		statusConfig:      config.StatusConfig,
+		out:               out,
+		plain:             !isTerminal(out),
+		minRenderInterval: interval,
 	}
 
 	for _, name := range itemNames {
@@ -79,9 +132,33 @@ func New[S comparable](itemNames []string, config Config[S]) *BaseTracker[S] {
 	return bt
 }
 
+// isTerminal reports whether w is a terminal. Non-file writers (buffers,
+// pipes) are never terminals.
+func isTerminal(w io.Writer) bool {
+	file, ok := w.(*os.File)
+	if !ok {
+		return false
+	}
+	return isatty.IsTerminal(file.Fd()) || isatty.IsCygwinTerminal(file.Fd())
+}
+
 // Start begins the progress tracking display.
 func (bt *BaseTracker[S]) Start() error {
 	if !bt.enabled {
+		return nil
+	}
+
+	bt.mu.Lock()
+	defer bt.mu.Unlock()
+
+	if bt.started {
+		return nil
+	}
+	bt.started = true
+
+	if bt.plain {
+		// No area printer: final lines are printed once by Stop.
+		bt.render()
 		return nil
 	}
 
@@ -91,11 +168,33 @@ func (bt *BaseTracker[S]) Start() error {
 	}
 	bt.area = area
 	bt.render()
+	bt.done = make(chan struct{})
+	bt.ticker = time.NewTicker(bt.minRenderInterval)
+	go bt.renderLoop()
 
 	return nil
 }
 
-// Stop ends the progress tracking display.
+// renderLoop flushes throttled updates once per interval while the tracker
+// runs, so a phase that takes a while is displayed during the phase.
+func (bt *BaseTracker[S]) renderLoop() {
+	for {
+		select {
+		case <-bt.done:
+			return
+		case <-bt.ticker.C:
+			bt.mu.Lock()
+			if bt.pendingRender && !bt.stopped {
+				bt.render()
+			}
+			bt.mu.Unlock()
+		}
+	}
+}
+
+// Stop ends the progress tracking display. In plain (non-TTY) mode it prints
+// one line per item with its final status; in terminal mode it flushes the
+// newest state so throttled updates are not lost.
 func (bt *BaseTracker[S]) Stop() {
 	if !bt.enabled {
 		return
@@ -104,8 +203,30 @@ func (bt *BaseTracker[S]) Stop() {
 	bt.mu.Lock()
 	defer bt.mu.Unlock()
 
+	if bt.stopped {
+		return
+	}
 	bt.stopped = true
+
+	if bt.ticker != nil {
+		bt.ticker.Stop()
+	}
+	if bt.done != nil {
+		close(bt.done)
+	}
+
+	if bt.plain {
+		bt.printFinalLines()
+		return
+	}
+
 	if bt.area != nil {
+		if bt.pendingRender {
+			if content := bt.buildContent(); content != bt.lastContent {
+				bt.area.Clear()
+				bt.area.Update(content)
+			}
+		}
 		_ = bt.area.Stop()
 	}
 }
@@ -169,12 +290,73 @@ func (bt *BaseTracker[S]) IsStopped() bool {
 	return bt.stopped
 }
 
-// render updates the terminal display. Must be called with lock held.
+// IsPlain reports whether the tracker runs in plain (non-TTY) mode, where
+// output is one final line per item instead of a live in-place display.
+func (bt *BaseTracker[S]) IsPlain() bool {
+	return bt.plain
+}
+
+// RenderCount returns how many times the display was actually redrawn.
+// It is mainly useful for tests that verify render throttling.
+func (bt *BaseTracker[S]) RenderCount() int {
+	bt.mu.Lock()
+	defer bt.mu.Unlock()
+	return bt.renderCount
+}
+
+// Snapshot returns a copy of the current progress of every tracked item,
+// in display order.
+func (bt *BaseTracker[S]) Snapshot() []ItemProgress[S] {
+	bt.mu.Lock()
+	defer bt.mu.Unlock()
+
+	snapshot := make([]ItemProgress[S], 0, len(bt.order))
+	for _, name := range bt.order {
+		if progress, ok := bt.items[name]; ok && progress != nil {
+			snapshot = append(snapshot, *progress)
+		}
+	}
+	return snapshot
+}
+
+// render updates the terminal display, throttled to at most one redraw per
+// MinRenderInterval and skipped entirely when nothing changed. Throttled
+// updates are not lost: the newest content is drawn by the next render or
+// by Stop. Must be called with mu held.
 func (bt *BaseTracker[S]) render() {
-	if bt.area == nil || bt.stopped {
+	if bt.stopped {
+		return
+	}
+	if !bt.plain && bt.area == nil {
 		return
 	}
 
+	content := bt.buildContent()
+	if content == bt.lastContent {
+		return
+	}
+
+	if !bt.lastRender.IsZero() && time.Since(bt.lastRender) < bt.minRenderInterval {
+		bt.pendingRender = true
+		return
+	}
+
+	bt.lastRender = time.Now()
+	bt.lastContent = content
+	bt.renderCount++
+	bt.pendingRender = false
+
+	if bt.plain {
+		return
+	}
+
+	bt.area.Clear()
+	bt.area.Update(content)
+}
+
+// buildContent renders every item as one display line. Must be called with
+// mu held.
+func (bt *BaseTracker[S]) buildContent() string {
 	lines := make([]string, 0, len(bt.order))
 	seen := make(map[string]bool, len(bt.order))
 
@@ -193,9 +375,47 @@ func (bt *BaseTracker[S]) render() {
 	if len(lines) > 0 {
 		content += "\n"
 	}
+	return content
+}
 
-	bt.area.Clear()
-	bt.area.Update(content)
+// printFinalLines prints one plain line per item with its final status.
+// Must be called with mu held.
+func (bt *BaseTracker[S]) printFinalLines() {
+	for _, name := range bt.order {
+		progress, ok := bt.items[name]
+		if !ok || progress == nil {
+			continue
+		}
+		// Best-effort final output: there is nowhere to report a write
+		// error once the run is over.
+		_, _ = fmt.Fprintln(bt.out, bt.formatStatusPlain(progress))
+	}
+}
+
+// formatStatusPlain formats a single item's status without ANSI styling,
+// so columns stay aligned when the output is not a terminal.
+func (bt *BaseTracker[S]) formatStatusPlain(progress *ItemProgress[S]) string {
+	formatter, ok := bt.statusConfig[progress.Status]
+	if !ok {
+		formatter = StatusFormatter{Icon: "?", StatusText: "Unknown"}
+	}
+
+	icon := stripANSI(formatter.Icon)
+	statusText := stripANSI(formatter.StatusText)
+
+	if progress.Message != "" {
+		return fmt.Sprintf("%s %-*s%s %s",
+			icon,
+			NamePadding, progress.Name,
+			statusText,
+			progress.Message)
+	}
+	return fmt.Sprintf("%s %-*s%s", icon, NamePadding, progress.Name, statusText)
+}
+
+// stripANSI removes ANSI escape sequences from s.
+func stripANSI(s string) string {
+	return ansiEscape.ReplaceAllString(s, "")
 }
 
 // formatStatus formats a single item's status for display.

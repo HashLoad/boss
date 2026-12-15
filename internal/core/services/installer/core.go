@@ -90,6 +90,11 @@ func DoInstall(config env.ConfigProvider, options InstallOptions, pkg *domain.Pa
 		msg.SetQuietMode(true)
 		defer msg.SetQuietMode(false)
 	}
+	// Quiet mode may already be on (e.g. set by a -q/--quiet flag before
+	// DoInstall, as the update command does): it wins over the progress
+	// output, so no tracker and no per-dependency lines are started —
+	// only the final summary is printed.
+	wasQuiet := msg.IsQuietMode()
 
 	msg.Info("🔍 Analyzing dependencies...\n")
 
@@ -100,29 +105,24 @@ func DoInstall(config env.ConfigProvider, options InstallOptions, pkg *domain.Pa
 		return nil
 	}
 
-	progress := newInstallProgressTracker(deps, quiet)
+	progress := newInstallProgressTracker(deps, wasQuiet)
 	installContext := newInstallContext(config, pkg, options, progress)
 
 	msg.Info("✨ Installing %d dependencies:\n", len(deps))
 
-	if !quiet && !msg.IsDebugMode() {
-		if err := progress.Start(); err != nil {
-			msg.Warn("⚠️ Could not start progress tracker: %s", err)
-		} else {
-			msg.SetQuietMode(true)
-			msg.SetProgressTracker(progress)
-		}
-	}
+	startInstallProgress(progress, installContext, wasQuiet)
 
 	dependencies, err := installContext.ensureDependencies(pkg)
 	if err != nil {
-		msg.SetQuietMode(false)
+		msg.SetQuietMode(wasQuiet)
 		msg.SetProgressTracker(nil)
+		msg.SetDeferredHandler(nil)
 		progress.Stop()
+		installContext.printSummary(start)
 		return fmt.Errorf("❌ Installation failed: %w", err)
 	}
 
-	return finishInstall(installContext, pkg, options, dependencies, progress, quiet, start)
+	return finishInstall(installContext, pkg, options, dependencies, progress, wasQuiet, start)
 }
 
 // reportNoDependencies reports that there is nothing to install.
@@ -149,22 +149,47 @@ func newInstallProgressTracker(deps []domain.Dependency, quiet bool) *ProgressTr
 	}
 }
 
+// startInstallProgress starts the live tracker and wires the
+// deferred-message handler, unless quiet mode or debug mode is on: in
+// quiet mode warnings still accumulate for the summary, and in debug
+// mode the tracker is a no-op.
+func startInstallProgress(progress *ProgressTracker, ic *installContext, wasQuiet bool) {
+	switch {
+	case wasQuiet:
+		// No tracker in quiet mode, but warnings and non-fatal errors
+		// still accumulate so the summary can report them.
+		msg.SetDeferredHandler(ic.addDeferredMessagef)
+	case !msg.IsDebugMode():
+		if err := progress.Start(); err != nil {
+			msg.Warn("⚠️ Could not start progress tracker: %s", err)
+		} else {
+			msg.SetQuietMode(true)
+			msg.SetProgressTracker(progress)
+			msg.SetDeferredHandler(ic.addDeferredMessagef)
+		}
+	}
+}
+
 // finishInstall wraps up a successful install: clean up the modules
 // directory, persist the package and lock files, update the library path,
-// build, and print the warnings and the final summary.
+// build, and print the warnings and the final summary. The wasQuiet flag
+// is the run's quiet state (from -q/--quiet or set before DoInstall): it
+// is restored here so the tracker-induced quiet is turned off in normal
+// mode while quiet mode stays on for the summary in -q mode.
 func finishInstall(
 	ic *installContext,
 	pkg *domain.Package,
 	options InstallOptions,
 	dependencies []domain.Dependency,
 	progress *ProgressTracker,
-	quiet bool,
+	wasQuiet bool,
 	start time.Time,
 ) error {
-	if !quiet {
-		msg.SetQuietMode(false)
-	}
+	// Restore the run's quiet state: in normal mode this turns off the
+	// quiet the tracker switched on, so warnings and the summary print.
+	msg.SetQuietMode(wasQuiet)
 	msg.SetProgressTracker(nil)
+	msg.SetDeferredHandler(nil)
 	progress.Stop()
 
 	paths.EnsureCleanModulesDir(dependencies, pkg.Lock, len(options.Args) == 0)
@@ -189,25 +214,16 @@ func finishInstall(
 		ic.warnSave("lock file", err)
 	}
 
-	if quiet {
-		// Quiet mode is turned off only now, so the warnings and the final
-		// summary are the only output of the whole run.
-		msg.SetQuietMode(false)
-	}
-
-	if len(ic.warnings) > 0 {
+	// In quiet mode the warnings are counted in the summary instead of
+	// being listed, so the summary stays the only output of the run.
+	if len(ic.warnings) > 0 && !wasQuiet {
 		msg.Warn("⚠️ Installation Warnings:")
 		for _, warning := range ic.warnings {
 			msg.Warn("   - %s", warning)
 		}
 	}
 
-	if quiet {
-		msg.Success("✅ Installation completed: %d installed, %d skipped in %s",
-			ic.installed, ic.skipped, time.Since(start).Round(time.Millisecond))
-	} else {
-		msg.Success("✅ Installation completed successfully!")
-	}
+	ic.printSummary(start)
 	return nil
 }
 
@@ -224,6 +240,24 @@ func (ic *installContext) warnSave(what string, err error) {
 		return
 	}
 	msg.Warn("⚠️ Failed to save %s: %v", what, err)
+}
+
+// addDeferredMessagef accumulates a warning or non-fatal error that arrived
+// while the progress tracker owned the terminal, so it is shown in the
+// final summary instead of printing over the tracker.
+func (ic *installContext) addDeferredMessagef(format string, args ...any) {
+	ic.warnings = append(ic.warnings, fmt.Sprintf(format, args...))
+}
+
+// printSummary prints the one-line npm-style summary with the final counts
+// and total time. It replaces the old generic success line, so a successful
+// run prints exactly one closing line. The summary is printed even in quiet
+// mode: it is the only output quiet mode keeps.
+func (ic *installContext) printSummary(start time.Time) {
+	wasQuiet := msg.IsQuietMode()
+	msg.SetQuietMode(false)
+	msg.Success("%s", ic.progress.FormatSummary(time.Since(start)))
+	msg.SetQuietMode(wasQuiet)
 }
 
 // collectDependenciesToInstall collects dependencies to install based on args filter.
