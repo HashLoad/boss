@@ -18,15 +18,20 @@ func TestProgressTracker_SummaryCounts(t *testing.T) {
 		{Repository: "github.com/example/gamma"},
 		{Repository: "github.com/example/delta"},
 		{Repository: "github.com/example/epsilon"},
+		{Repository: "github.com/example/zeta"},
 	}
 	pt := NewProgressTracker(deps)
 
-	// alpha: cached and updated, then completed.
-	pt.SetUpdating("alpha", "")
+	// alpha: already in the project before the run, then completed.
+	pt.MarkUpdated("alpha")
 	pt.SetCompleted("alpha")
 	// beta: fresh download, then completed.
 	pt.SetDownloading("beta", "")
 	pt.SetCompleted("beta")
+	// zeta: went through a cache update, then completed — a cache fetch
+	// says nothing about the project, so it counts as installed.
+	pt.SetUpdating("zeta", "")
+	pt.SetCompleted("zeta")
 	// gamma: already installed at the required version.
 	pt.SetSkipped("gamma", "already up to date")
 	// delta: failed.
@@ -35,14 +40,14 @@ func TestProgressTracker_SummaryCounts(t *testing.T) {
 	pt.SetWarning("epsilon", "fallback to main branch")
 
 	summary := pt.Summary()
-	want := InstallSummary{Installed: 1, Updated: 1, UpToDate: 1, Failed: 1, Warnings: 1}
+	want := InstallSummary{Installed: 2, Updated: 1, UpToDate: 1, Failed: 1, Warnings: 1}
 	if summary != want {
 		t.Fatalf("expected summary %+v, got %+v", want, summary)
 	}
 
 	formatted := pt.FormatSummary(1500 * time.Millisecond)
 	for _, segment := range []string{
-		"installed 1", "updated 1", "up to date 1", "failed 1", "warnings 1", "in 1.5s",
+		"installed 2", "updated 1", "up to date 1", "failed 1", "warnings 1", "in 1.5s",
 	} {
 		if !strings.Contains(formatted, segment) {
 			t.Errorf("expected summary %q to contain %q", formatted, segment)
@@ -59,7 +64,10 @@ func TestProgressTracker_SummaryCounts(t *testing.T) {
 func TestProgressTracker_SummaryCounts_NullTracker(t *testing.T) {
 	pt := &ProgressTracker{Tracker: tracker.NewNull[DependencyStatus]()}
 
-	pt.SetUpdating("alpha", "")
+	// MarkUpdated (not SetUpdating) is what classifies a completion as an
+	// update: SetUpdating only changes the displayed phase for a cache
+	// fetch and says nothing about the project.
+	pt.MarkUpdated("alpha")
 	pt.SetCompleted("alpha")
 	pt.SetCompleted("beta")
 	pt.SetSkipped("gamma", "already up to date")

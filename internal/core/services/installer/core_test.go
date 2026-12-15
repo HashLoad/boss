@@ -199,8 +199,8 @@ func TestInstallContext_ReportCounts(t *testing.T) {
 
 	ctx.reportSkipped("dep-a", "already installed")
 	ctx.reportSkipped("dep-b", "up to date")
-	ctx.reportInstallResult("dep-c", "")
-	ctx.reportInstallResult("dep-d", "platform not supported")
+	ctx.reportInstallResult(domain.Dependency{Repository: "github.com/example/dep-c"}, "dep-c", "")
+	ctx.reportInstallResult(domain.Dependency{Repository: "github.com/example/dep-d"}, "dep-d", "platform not supported")
 
 	if ctx.skipped != 2 {
 		t.Errorf("Expected 2 skipped, got %d", ctx.skipped)
@@ -587,4 +587,60 @@ func TestCheckIfUpToDateFromLock(t *testing.T) {
 			t.Error("checkIfUpToDateFromLock() should not skip a dependency missing from the lock")
 		}
 	})
+}
+
+// TestInstallContext_ReportInstallResult_PreInstalledCountsAsUpdated verifies
+// the npm-style summary: a dependency that was already in this project
+// before the run (per the pre-run lock) counts as "updated", while a
+// dependency added by this run counts as "installed" — regardless of
+// whether either came from the global cache.
+func TestInstallContext_ReportInstallResult_PreInstalledCountsAsUpdated(t *testing.T) {
+	fresh := domain.Dependency{Repository: "github.com/example/fresh"}
+	known := domain.Dependency{Repository: "github.com/example/known"}
+	// A live tracker (not the Null one): recording through the report
+	// methods needs an enabled tracker on this branch — the quiet-mode
+	// recording is issue #328, kept separate.
+	progress := NewProgressTracker([]domain.Dependency{fresh, known})
+	ctx := &installContext{
+		progress:     progress,
+		warnings:     make([]string, 0),
+		preInstalled: map[string]bool{known.GetKey(): true},
+	}
+
+	ctx.reportInstallResult(fresh, fresh.Name(), "")
+	ctx.reportInstallResult(known, known.Name(), "")
+
+	summary := progress.Summary()
+	want := InstallSummary{Installed: 1, Updated: 1}
+	if summary != want {
+		t.Fatalf("expected summary %+v, got %+v", want, summary)
+	}
+}
+
+// TestInstallContext_MarkBuildFailures verifies a dependency whose packages
+// failed to compile (flagged on the in-memory lock by the build) is counted
+// as failed in the summary instead of installed, while a dependency that
+// built fine keeps its installed outcome.
+func TestInstallContext_MarkBuildFailures(t *testing.T) {
+	progress := &ProgressTracker{Tracker: tracker.NewNull[DependencyStatus]()}
+	broken := domain.Dependency{Repository: "github.com/example/broken"}
+	ok := domain.Dependency{Repository: "github.com/example/ok"}
+	ctx := &installContext{
+		progress: progress,
+		rootLocked: &domain.PackageLock{Installed: map[string]domain.LockedDependency{
+			broken.GetKey(): {Name: broken.Name(), Failed: true},
+			ok.GetKey():     {Name: ok.Name()},
+		}},
+	}
+
+	// Both completed in the install phase; only one failed the build.
+	progress.SetCompleted(broken.Name())
+	progress.SetCompleted(ok.Name())
+	ctx.markBuildFailures([]domain.Dependency{broken, ok})
+
+	summary := progress.Summary()
+	want := InstallSummary{Installed: 1, Failed: 1}
+	if summary != want {
+		t.Fatalf("expected summary %+v, got %+v", want, summary)
+	}
 }
