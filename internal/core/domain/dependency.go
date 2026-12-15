@@ -162,6 +162,24 @@ func GetDependenciesNames(deps []Dependency) []string {
 	return dependencies
 }
 
+// splitRepo normalizes a repository string (strip the scheme and any
+// credentials, turn the SSH colon into a slash, strip a .git suffix and a
+// trailing slash) and splits it into path segments.
+func splitRepo(repo string) []string {
+	repo = strings.TrimPrefix(repo, "https://")
+	repo = strings.TrimPrefix(repo, "http://")
+	if idx := strings.Index(repo, "@"); idx != -1 {
+		repo = repo[idx+1:]
+	}
+	// Replace colon with slash (for SSH format like git@github.com:owner/repo)
+	repo = strings.ReplaceAll(repo, ":", "/")
+	// Trim trailing .git and slashes
+	repo = strings.TrimSuffix(repo, ".git")
+	repo = strings.TrimSuffix(repo, "/")
+
+	return strings.Split(repo, "/")
+}
+
 // Name returns the unique, collision-free name of the dependency based on its repository URL.
 // For a local folder dependency it is the folder's own name, so the folder is
 // linked under modules/<name> just like a cloned repository. A path that
@@ -181,28 +199,34 @@ func (p *Dependency) Name() string {
 		return base
 	}
 
-	repo := p.Repository
-	// Trim protocol and credentials
-	repo = strings.TrimPrefix(repo, "https://")
-	repo = strings.TrimPrefix(repo, "http://")
-	if idx := strings.Index(repo, "@"); idx != -1 {
-		repo = repo[idx+1:]
-	}
-	// Replace colon with slash (for SSH format like git@github.com:owner/repo)
-	repo = strings.ReplaceAll(repo, ":", "/")
-	// Trim trailing .git and slashes
-	repo = strings.TrimSuffix(repo, ".git")
-	repo = strings.TrimSuffix(repo, "/")
-
-	parts := strings.Split(repo, "/")
+	parts := splitRepo(p.Repository)
 	if len(parts) <= 1 {
-		return repo
+		return parts[0]
 	}
 
 	// Join with underscore and replace dots in host/domain to get a clean, safe folder name
 	res := strings.Join(parts, "_")
 	res = strings.ReplaceAll(res, ".", "_")
 	return res
+}
+
+// ShortName returns the bare library name of the dependency: the last
+// segment of the repository path (e.g. "horse" for
+// "github.com/hashload/horse"). This is the folder name boss <= v3.0.12
+// used under modules/; since v3.0.13 the folder is Name() instead (issue
+// #315). ShortName is only a folder name: it is not unique across
+// repositories, so it must never be used as an identity key.
+//
+// A local folder dependency is already flat: its folder name is Name()
+// itself (issue #109), so it must never be resolved against the
+// repository path — for a path like ".." the last segment would be ".."
+// and would escape modules/ in the folder probes.
+func (p *Dependency) ShortName() string {
+	if p.IsLocal() {
+		return p.Name()
+	}
+	parts := splitRepo(p.Repository)
+	return parts[len(parts)-1]
 }
 
 // GetKey returns the normalized key for the dependency (lowercase repository).
