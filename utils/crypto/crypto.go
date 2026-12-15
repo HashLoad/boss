@@ -34,6 +34,7 @@ func Encrypt(key []byte, message string) (string, error) {
 		return "", fmt.Errorf("error on read random: %w", err)
 	}
 
+	//nolint:gosec // IV is random, filled by io.ReadFull(rand.Reader, iv) above
 	stream := cipher.NewCTR(block, iv)
 	stream.XORKeyStream(cipherText[aes.BlockSize:], plainText)
 
