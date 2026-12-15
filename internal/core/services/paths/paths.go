@@ -13,6 +13,25 @@ import (
 	"github.com/hashload/boss/utils"
 )
 
+// ModuleDir returns the on-disk directory of a dependency inside
+// modulesDir. Boss <= v3.0.12 used the flat bare name (modules/<lib>);
+// since v3.0.13 the folder is the encoded repository path. The flat name
+// wins when it exists (or when neither layout exists yet, i.e. a fresh
+// install); the encoded name is used only when a legacy encoded folder is
+// on disk and no flat folder exists, so projects installed by an older
+// boss keep working (issue #315).
+func ModuleDir(modulesDir string, dep domain.Dependency) string {
+	short := filepath.Join(modulesDir, dep.ShortName())
+	if _, err := os.Stat(short); err == nil {
+		return short
+	}
+	encoded := filepath.Join(modulesDir, dep.Name())
+	if _, err := os.Stat(encoded); err == nil {
+		return encoded
+	}
+	return short
+}
+
 // EnsureCleanModulesDir ensures that the modules directory is clean and contains only the required dependencies.
 //
 //nolint:gocognit // Refactoring would reduce readability
@@ -34,7 +53,15 @@ func EnsureCleanModulesDir(dependencies []domain.Dependency, lock domain.Package
 	if err != nil {
 		msg.Die("❌ Failed to read modules directory: %v", err)
 	}
-	dependenciesNames := domain.GetDependenciesNames(dependencies)
+	// A dependency is kept under either its flat folder name or its legacy
+	// encoded folder name (issue #315): a project mid-migration still has
+	// encoded folders on disk, and they must not be deleted before the
+	// installer renames them to the flat names.
+	allowedNames := make(map[string]bool, len(dependencies)*2)
+	for _, dep := range dependencies {
+		allowedNames[dep.ShortName()] = true
+		allowedNames[dep.Name()] = true
+	}
 	for _, info := range fileInfos {
 		// Only stray regular files are removed here. A symlink (how local
 		// folder dependencies are linked under modules/) is not a regular
@@ -51,7 +78,7 @@ func EnsureCleanModulesDir(dependencies []domain.Dependency, lock domain.Package
 			continue
 		}
 
-		if cleanAll && !utils.Contains(dependenciesNames, info.Name()) {
+		if cleanAll && !allowedNames[info.Name()] {
 		remove:
 			if err = os.RemoveAll(filepath.Join(cacheDir, info.Name())); err != nil {
 				msg.Warn("⚠️ Failed to remove old cache: %s", err.Error())
