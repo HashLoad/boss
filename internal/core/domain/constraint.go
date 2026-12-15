@@ -2,6 +2,7 @@ package domain
 
 import (
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/Masterminds/semver/v3"
@@ -11,8 +12,47 @@ import (
 // npmRangePattern detects npm-style hyphen ranges (1.0.0 - 2.0.0).
 var npmRangePattern = regexp.MustCompile(`^\s*([v\d][^\s]*)\s*-\s*([v\d][^\s]*)\s*$`)
 
+// reFourPartVersion matches a four-part version (Major.Minor.Patch.Build),
+// as used by Delphi/Lazarus versioning, e.g. "0.1.0.1". It is used to
+// truncate the fourth component before handing the version to Masterminds
+// semver, which strictly requires Major.Minor.Patch.
+var reFourPartVersion = regexp.MustCompile(`(\d+)\.(\d+)\.(\d+)\.\d+`)
+
+// reFourPartBuildNumber extracts the fourth component (Build) of a four-part
+// version, e.g. "v0.1.0.1" → 1. It returns no match for versions with three
+// or fewer parts.
+var reFourPartBuildNumber = regexp.MustCompile(`^[vV]?\d+\.\d+\.\d+\.(\d+)`)
+
+// NormalizeFourPartVersion truncates four-part versions (Major.Minor.Patch.Build,
+// as used by Delphi/Lazarus versioning) to three parts so they can be parsed by
+// Masterminds semver, which strictly requires Major.Minor.Patch. The fourth
+// component (Build) is dropped for comparison only; callers must keep the
+// original tag/ref for checkout. It also normalizes every four-part version
+// inside a constraint string, e.g. ">=0.1.0.1 <0.2.0.0" → ">=0.1.0 <0.2.0".
+// Versions with three or fewer parts are returned unchanged.
+func NormalizeFourPartVersion(version string) string {
+	return reFourPartVersion.ReplaceAllString(version, "${1}.${2}.${3}")
+}
+
+// FourPartBuildNumber returns the fourth component (Build) of a four-part
+// version (Major.Minor.Patch.Build), or 0 when the version has three or fewer
+// parts. It is used to order tags that compare equal once truncated to three
+// parts, e.g. v0.1.0.1 over v0.1.0.
+func FourPartBuildNumber(version string) int {
+	matches := reFourPartBuildNumber.FindStringSubmatch(version)
+	if matches == nil {
+		return 0
+	}
+	build, err := strconv.Atoi(matches[1])
+	if err != nil {
+		return 0
+	}
+	return build
+}
+
 // ParseConstraint parses a version constraint, converting npm-style ranges to Go-compatible format.
 func ParseConstraint(constraintStr string) (*semver.Constraints, error) {
+	constraintStr = NormalizeFourPartVersion(constraintStr)
 	constraint, err := semver.NewConstraint(constraintStr)
 	if err == nil {
 		return constraint, nil

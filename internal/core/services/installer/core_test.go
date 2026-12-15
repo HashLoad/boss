@@ -4,6 +4,7 @@ package installer
 import (
 	"testing"
 
+	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/hashload/boss/internal/core/domain"
 )
 
@@ -90,5 +91,80 @@ func TestCollectDependenciesToInstall_WithFilter(t *testing.T) {
 	}
 	if filtered[0].Repository != "github.com/hashload/horse" {
 		t.Errorf("Expected horse dependency, got %q", filtered[0].Repository)
+	}
+}
+
+func tagRef(tag, hash string) *plumbing.Reference {
+	return plumbing.NewHashReference(plumbing.NewTagReferenceName(tag), plumbing.NewHash(hash))
+}
+
+func TestGetVersionSemantic_FourPartTags(t *testing.T) {
+	ctx := &installContext{}
+
+	tests := []struct {
+		name       string
+		tags       []*plumbing.Reference
+		constraint string
+		wantTag    string
+	}{
+		{
+			name:       "four-part tag matches wildcard",
+			tags:       []*plumbing.Reference{tagRef("v0.1.0.1", "1111111111111111111111111111111111111111")},
+			constraint: "*",
+			wantTag:    "v0.1.0.1",
+		},
+		{
+			name:       "four-part tag matches exact four-part pin",
+			tags:       []*plumbing.Reference{tagRef("v0.1.0.1", "1111111111111111111111111111111111111111")},
+			constraint: "0.1.0.1",
+			wantTag:    "v0.1.0.1",
+		},
+		{
+			name: "higher build wins over three-part base",
+			tags: []*plumbing.Reference{
+				tagRef("v0.1.0", "1111111111111111111111111111111111111111"),
+				tagRef("v0.1.0.1", "2222222222222222222222222222222222222222"),
+			},
+			constraint: ">=0.1.0",
+			wantTag:    "v0.1.0.1",
+		},
+		{
+			name: "higher three-part version still wins over four-part tag",
+			tags: []*plumbing.Reference{
+				tagRef("v0.1.0.1", "1111111111111111111111111111111111111111"),
+				tagRef("v0.2.0", "2222222222222222222222222222222222222222"),
+			},
+			constraint: "*",
+			wantTag:    "v0.2.0",
+		},
+		{
+			name:       "four-part tag does not match unrelated constraint",
+			tags:       []*plumbing.Reference{tagRef("v0.1.0.1", "1111111111111111111111111111111111111111")},
+			constraint: "^0.2.0",
+			wantTag:    "",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			constraints, err := domain.ParseConstraint(tt.constraint)
+			if err != nil {
+				t.Fatalf("ParseConstraint() failed: %v", err)
+			}
+
+			got := ctx.getVersionSemantic(tt.tags, constraints)
+			if tt.wantTag == "" {
+				if got != nil {
+					t.Errorf("getVersionSemantic() = %q, want nil", got.Name().Short())
+				}
+				return
+			}
+			if got == nil {
+				t.Fatalf("getVersionSemantic() = nil, want %q", tt.wantTag)
+			}
+			if got.Name().Short() != tt.wantTag {
+				t.Errorf("getVersionSemantic() = %q, want %q", got.Name().Short(), tt.wantTag)
+			}
+		})
 	}
 }
