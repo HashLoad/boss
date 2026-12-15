@@ -74,17 +74,24 @@ func (dm *DependencyManager) GetDependencyWithProgress(dep domain.Dependency, pr
 	cached := dm.hasCache(dep)
 
 	switch {
-	case progress == nil || !progress.IsEnabled():
+	case progress == nil:
 		msg.Info("  🔁 Updating cache of dependency %s", dep.Name())
 	case cached:
 		// The repository is already cached: this is an update of the
-		// existing copy.
+		// existing copy. Record it even when the tracker is disabled
+		// (quiet mode): the summary counts "updated" from these records.
 		progress.SetUpdating(dep.Name(), "")
+		if !progress.IsEnabled() {
+			msg.Info("  🔁 Updating cache of dependency %s", dep.Name())
+		}
 	default:
 		// No cached copy: this is a fresh download of the repository.
 		// The git layer exposes no byte-level progress event, so only
 		// the phase is shown.
 		progress.SetDownloading(dep.Name(), "")
+		if !progress.IsEnabled() {
+			msg.Info("  🔁 Updating cache of dependency %s", dep.Name())
+		}
 	}
 
 	dm.cache.MarkUpdated(dep.HashName())

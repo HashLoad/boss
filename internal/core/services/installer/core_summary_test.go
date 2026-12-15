@@ -52,3 +52,32 @@ func TestInstallContext_PrintSummary_PrintsEvenWhenQuiet(t *testing.T) {
 		t.Errorf("expected the summary in the output, got %q", output)
 	}
 }
+
+// TestInstallContext_ReportMethodsRecordFinalStatusWhenTrackerDisabled
+// verifies the quiet-mode summary is not all zeros: reportInstallResult
+// and reportSkipped record the final status even when the tracker is a
+// Null tracker (IsEnabled false, as in `boss install -q` / `update -q`),
+// and only the per-dependency display is skipped.
+func TestInstallContext_ReportMethodsRecordFinalStatusWhenTrackerDisabled(t *testing.T) {
+	progress := &ProgressTracker{Tracker: tracker.NewNull[DependencyStatus]()}
+	if progress.IsEnabled() {
+		t.Fatal("expected the Null tracker to be disabled")
+	}
+	ctx := &installContext{progress: progress}
+
+	msg.SetQuietMode(true)
+	t.Cleanup(func() { msg.SetQuietMode(false) })
+
+	// One fresh install, one cache update, one up-to-date dep — the same
+	// mix the non-quiet run reports.
+	progress.SetUpdating("beta", "")
+	ctx.reportInstallResult("alpha", "")
+	ctx.reportInstallResult("beta", "")
+	ctx.reportSkipped("gamma", "already up to date")
+
+	summary := progress.Summary()
+	want := InstallSummary{Installed: 1, Updated: 1, UpToDate: 1}
+	if summary != want {
+		t.Fatalf("expected summary %+v, got %+v", want, summary)
+	}
+}
