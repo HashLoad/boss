@@ -48,7 +48,7 @@ jobs:
         uses: Minionguyjpro/Inno-Setup-Action@v1.3.0
         env:
           VERSION: ${{ github.ref }}
-          BIN_DIR: dist/boss_windows_amd64_v1/boss.exe
+          BIN_DIR: ${{ github.workspace }}\artifact\dist\boss_windows_amd64_v1\boss.exe
         with:
           path: ./assets/installer/boss.iss
           options: /O+
