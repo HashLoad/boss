@@ -16,7 +16,13 @@ import (
 
 // BuildMessage creates a message with instructions to add paths to the shell.
 func BuildMessage(path []string) string {
-	if runtime.GOOS == "windows" {
+	return buildPathMessage(runtime.GOOS, os.Getenv("SHELL"), path)
+}
+
+// buildPathMessage builds the PATH advice for the given OS and shell, so the
+// Windows branch is testable on any platform.
+func buildPathMessage(goos, shell string, path []string) string {
+	if goos == "windows" {
 		var advice strings.Builder
 		advice.WriteString("\nTo add the path permanently, run the following command in the terminal:\n\n")
 		advice.WriteString("Press Win + R, type 'sysdm.cpl' and press Enter\n")
@@ -29,11 +35,10 @@ func BuildMessage(path []string) string {
 			advice.WriteString(p)
 			advice.WriteString("\n")
 		}
+		return advice.String()
 	}
 
 	shellFile := ".bashrc"
-
-	shell := os.Getenv("SHELL")
 
 	if strings.HasSuffix(shell, "fish") {
 		shellFile = ".config/fish/config.fish"
