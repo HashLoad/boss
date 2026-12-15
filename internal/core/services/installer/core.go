@@ -463,7 +463,7 @@ func (ic *installContext) shouldSkipDependency(dep domain.Dependency) bool {
 	}
 
 	depv := strings.NewReplacer("^", "", "~", "").Replace(dep.GetVersion())
-	requiredVersion, err := semver.NewVersion(depv)
+	requiredVersion, err := semver.NewVersion(domain.NormalizeFourPartVersion(depv))
 	if err != nil {
 		warnMsg := fmt.Sprintf("Error '%s' on get required version. Updating...", err)
 		if !ic.progress.IsEnabled() {
@@ -473,7 +473,7 @@ func (ic *installContext) shouldSkipDependency(dep domain.Dependency) bool {
 		return false
 	}
 
-	installedVersion, err := semver.NewVersion(installed.Version)
+	installedVersion, err := semver.NewVersion(domain.NormalizeFourPartVersion(installed.Version))
 	if err != nil {
 		warnMsg := fmt.Sprintf("Error '%s' on get installed version. Updating...", err)
 		if !ic.progress.IsEnabled() {
@@ -613,7 +613,10 @@ func (ic *installContext) getVersionSemantic(
 	for _, versionRef := range versions {
 		short := versionRef.Name().Short()
 		withoutPrefix := domain.StripVersionPrefix(short)
-		newVersion, err := semver.NewVersion(withoutPrefix)
+		// Four-part tags (Major.Minor.Patch.Build, as used by Delphi/Lazarus
+		// versioning) are compared as their three-part base; the original
+		// reference is kept so the exact tagged commit is checked out.
+		newVersion, err := semver.NewVersion(domain.NormalizeFourPartVersion(withoutPrefix))
 		if err != nil {
 			continue
 		}
@@ -628,7 +631,10 @@ func (ic *installContext) getVersionSemantic(
 				bestVersion = newVersion
 				bestReference = versionRef
 			} else if bestVersion.Equal(newVersion) {
-				if strings.HasPrefix(short, "v") && !strings.HasPrefix(bestReference.Name().Short(), "v") {
+				// Prefer the tag with the higher Build number, e.g. v0.1.0.1 over v0.1.0.
+				if domain.FourPartBuildNumber(short) > domain.FourPartBuildNumber(bestReference.Name().Short()) {
+					bestReference = versionRef
+				} else if strings.HasPrefix(short, "v") && !strings.HasPrefix(bestReference.Name().Short(), "v") {
 					bestReference = versionRef
 				}
 			}
