@@ -383,13 +383,14 @@ func (ic *installContext) installLocalModule(dep domain.Dependency, depName stri
 	localPkg, err := pkgmanager.LoadPackageOther(localPackagePath)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return fmt.Errorf("local dependency %q has no %s; only a folder with a boss.json can be installed", dep.Repository, consts.FilePackage)
+			return fmt.Errorf("local dependency %q has no %s; "+
+				"only a folder with a boss.json can be installed", dep.Repository, consts.FilePackage)
 		}
 		return fmt.Errorf("could not load %s of local dependency %q: %w", consts.FilePackage, dep.Repository, err)
 	}
 
-	if err := linkLocalModule(ic.modulesDir, depName, localPath); err != nil {
-		return err
+	if linkErr := linkLocalModule(ic.modulesDir, depName, localPath); linkErr != nil {
+		return linkErr
 	}
 
 	version := localPkg.Version

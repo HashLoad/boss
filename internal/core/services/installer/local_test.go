@@ -95,7 +95,8 @@ func TestInstallLocalModule_LinksFolderAndInstallsSubDependencies(t *testing.T) 
 		t.Fatalf("expected lock entry for the nested local dependency %q, got keys: %v", "../mylib/sublib", lockKeys(pkg))
 	}
 	if subLocked.Version != "9.9.9" {
-		t.Errorf("nested lock entry version = %q, want %q (the library's sublib, not the project's decoy)", subLocked.Version, "9.9.9")
+		t.Errorf("nested lock entry version = %q, want %q (the library's sublib, not the project's decoy)",
+			subLocked.Version, "9.9.9")
 	}
 
 	// A second install keeps the same links instead of failing or copying.

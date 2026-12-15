@@ -127,19 +127,19 @@ func normalizeLocalDependencyArg(arg string) (string, error) {
 	if samePath(abs, projectDir) {
 		return "", fmt.Errorf("local dependency %q is the project itself; a project cannot depend on itself", arg)
 	}
-	if _, err := os.Stat(filepath.Join(abs, consts.FilePackage)); err != nil {
-		if os.IsNotExist(err) {
-			return "", fmt.Errorf("local dependency %q has no %s; only a folder with a boss.json can be installed", arg, consts.FilePackage)
+	if _, statErr := os.Stat(filepath.Join(abs, consts.FilePackage)); statErr != nil {
+		if os.IsNotExist(statErr) {
+			return "", fmt.Errorf("local dependency %q has no %s; "+
+				"only a folder with a boss.json can be installed", arg, consts.FilePackage)
 		}
-		return "", fmt.Errorf("local dependency %q: cannot read %s: %w", arg, consts.FilePackage, err)
+		return "", fmt.Errorf("local dependency %q: cannot read %s: %w", arg, consts.FilePackage, statErr)
 	}
 
-	rel, err := filepath.Rel(projectDir, abs)
-	if err != nil {
-		// Different volume (Windows): keep the absolute path.
-		return filepath.ToSlash(abs), nil
+	// Different volume (Windows): keep the absolute path.
+	if rel, relErr := filepath.Rel(projectDir, abs); relErr == nil {
+		return filepath.ToSlash(rel), nil
 	}
-	return filepath.ToSlash(rel), nil
+	return filepath.ToSlash(abs), nil
 }
 
 // samePath reports whether two paths name the same directory, following
@@ -204,39 +204,60 @@ func rebaseLocalDependencies(pkg *domain.Package, baseDir string) {
 // common root (e.g. different Windows volumes).
 func linkLocalModule(modulesDir, name, target string) error {
 	linkPath := filepath.Join(modulesDir, name)
-	if info, err := os.Lstat(linkPath); err == nil {
-		if info.Mode()&os.ModeSymlink != 0 {
-			if existing, err := os.Readlink(linkPath); err == nil {
-				existingAbs := existing
-				if !filepath.IsAbs(existingAbs) {
-					existingAbs = filepath.Join(modulesDir, existing)
-				}
-				if samePath(existingAbs, target) {
-					return nil
-				}
-			}
-			if err := os.Remove(linkPath); err != nil {
-				return fmt.Errorf("could not replace link %s: %w", linkPath, err)
-			}
-		} else if err := os.RemoveAll(linkPath); err != nil {
-			return fmt.Errorf("could not remove previous module directory %s: %w", linkPath, err)
-		}
-	} else if !os.IsNotExist(err) {
-		return fmt.Errorf("could not inspect module path %s: %w", linkPath, err)
+	alreadyLinked, err := removeExistingModuleEntry(modulesDir, linkPath, target)
+	if err != nil {
+		return err
+	}
+	if alreadyLinked {
+		return nil
 	}
 
-	if err := os.MkdirAll(modulesDir, 0750); err != nil {
-		return fmt.Errorf("could not create modules directory %s: %w", modulesDir, err)
+	if mkdirErr := os.MkdirAll(modulesDir, 0750); mkdirErr != nil {
+		return fmt.Errorf("could not create modules directory %s: %w", modulesDir, mkdirErr)
 	}
 
 	targetArg := target
-	if rel, err := filepath.Rel(modulesDir, target); err == nil {
+	if rel, relErr := filepath.Rel(modulesDir, target); relErr == nil {
 		targetArg = rel
 	}
-	if err := os.Symlink(targetArg, linkPath); err != nil {
-		return fmt.Errorf("could not link local dependency %q to %s: %w", target, linkPath, err)
+	if linkErr := os.Symlink(targetArg, linkPath); linkErr != nil {
+		return fmt.Errorf("could not link local dependency %q to %s: %w", target, linkPath, linkErr)
 	}
 	return nil
+}
+
+// removeExistingModuleEntry removes whatever is currently at linkPath so a
+// fresh link can be created. It reports whether linkPath already links to
+// target, in which case there is nothing to do.
+func removeExistingModuleEntry(modulesDir, linkPath, target string) (bool, error) {
+	info, err := os.Lstat(linkPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return false, nil
+		}
+		return false, fmt.Errorf("could not inspect module path %s: %w", linkPath, err)
+	}
+
+	if info.Mode()&os.ModeSymlink == 0 {
+		if removeErr := os.RemoveAll(linkPath); removeErr != nil {
+			return false, fmt.Errorf("could not remove previous module directory %s: %w", linkPath, removeErr)
+		}
+		return false, nil
+	}
+
+	if existing, readErr := os.Readlink(linkPath); readErr == nil {
+		existingAbs := existing
+		if !filepath.IsAbs(existingAbs) {
+			existingAbs = filepath.Join(modulesDir, existing)
+		}
+		if samePath(existingAbs, target) {
+			return true, nil
+		}
+	}
+	if removeErr := os.Remove(linkPath); removeErr != nil {
+		return false, fmt.Errorf("could not replace link %s: %w", linkPath, removeErr)
+	}
+	return false, nil
 }
 
 // EnsureDependency ensures that the dependencies are added to the package.
