@@ -46,6 +46,7 @@ type installContext struct {
 	skipped          int
 	depManager       *DependencyManager
 	requestedDeps    map[string]bool // Track which dependencies were explicitly requested
+	layout           *moduleLayout   // Resolves on-disk folder names (issue #315)
 }
 
 //nolint:lll // Function signature readability
@@ -75,6 +76,7 @@ func newInstallContext(config env.ConfigProvider, pkg *domain.Package, options I
 		warnings:         make([]string, 0),
 		depManager:       NewDefaultDependencyManager(config),
 		requestedDeps:    requestedDeps,
+		layout:           newModuleLayout(env.GetModulesDir(), &pkg.Lock),
 	}
 }
 
@@ -399,6 +401,14 @@ func (ic *installContext) ensureSingleModule(pkg *domain.Package, dep domain.Dep
 	}
 	ic.visited[depName] = true
 	ic.progress.AddDependency(depName)
+
+	// Resolve the on-disk folder name first (issue #315): this registers
+	// the dependency in the layout, migrates a legacy encoded folder to
+	// the flat name, and claims the encoded folder when a collision flips
+	// it — before any skip check, so even up-to-date dependencies migrate.
+	// Local folder dependencies resolve to their own flat name (Name()),
+	// so the layout never renames or re-encodes them (issue #109).
+	ic.layout.resolve(dep)
 
 	if dep.IsLocal() {
 		if err := ic.installLocalModule(dep, depName); err != nil {
@@ -731,7 +741,7 @@ func (ic *installContext) checkoutAndUpdate(
 
 	// Normalize line endings to CRLF on Windows (Issue #197)
 	if runtime.GOOS == "windows" {
-		depDir := filepath.Join(ic.modulesDir, dep.Name())
+		depDir := paths.ModuleDir(ic.modulesDir, dep)
 		if err := normalizer.NormalizeDirectoryLineEndings(depDir); err != nil {
 			msg.Debug("Failed to normalize line endings for %s: %v", dep.Name(), err)
 		}
@@ -832,7 +842,7 @@ func (ic *installContext) getVersionSemantic(
 }
 
 func (ic *installContext) verifyDependencyCompatibility(dep domain.Dependency) (string, error) {
-	depPath := filepath.Join(ic.modulesDir, dep.Name())
+	depPath := paths.ModuleDir(ic.modulesDir, dep)
 	depPkg, err := pkgmanager.LoadPackageOther(filepath.Join(depPath, "boss.json"))
 	if err != nil {
 		// A dependency without a boss.json declares no engine constraints.
