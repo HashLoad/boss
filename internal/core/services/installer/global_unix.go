@@ -10,6 +10,10 @@ import (
 
 // GlobalInstall installs dependencies globally (Unix implementation).
 func GlobalInstall(config env.ConfigProvider, args []string, pkg *domain.Package, lockedVersion bool, noSave bool) {
+	args, err := NormalizeInstallArgs(args)
+	if err != nil {
+		msg.Die("❌ %s", err)
+	}
 	EnsureDependency(pkg, args)
 	if err := DoInstall(config, InstallOptions{
 		Args:          args,

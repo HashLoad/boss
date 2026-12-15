@@ -2,11 +2,16 @@
 package installer
 
 import (
+	"fmt"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 
 	"github.com/hashload/boss/internal/core/domain"
 	"github.com/hashload/boss/pkg/consts"
+	"github.com/hashload/boss/pkg/env"
+	"github.com/hashload/boss/pkg/msg"
 )
 
 //nolint:lll // This regex is too long and it's better to keep it like this
@@ -64,6 +69,11 @@ func parseURLAndVersion(input string) (string, string) {
 // collision-free name boss.json keys resolve to.
 func requestedDependencyName(arg string) string {
 	parsed := ParseDependency(arg)
+	if domain.IsLocalPath(parsed) {
+		// Local folders carry no version suffix; skip the URL parsing,
+		// which cannot handle Windows backslash paths.
+		return domain.RepositoryName(parsed)
+	}
 	url, _ := parseURLAndVersion(parsed)
 	if url == "" {
 		url = parsed
@@ -71,9 +81,178 @@ func requestedDependencyName(arg string) string {
 	return domain.RepositoryName(url)
 }
 
+// NormalizeInstallArgs resolves local-folder arguments to the canonical path
+// stored in boss.json (relative to the project directory). Remote dependency
+// arguments are returned unchanged. It fails when a local folder does not
+// exist, is not a directory, has no boss.json, or is the project itself.
+func NormalizeInstallArgs(args []string) ([]string, error) {
+	normalized := make([]string, len(args))
+	for i, arg := range args {
+		if !domain.IsLocalPath(arg) {
+			normalized[i] = arg
+			continue
+		}
+		rel, err := normalizeLocalDependencyArg(arg)
+		if err != nil {
+			return nil, err
+		}
+		normalized[i] = rel
+	}
+	return normalized, nil
+}
+
+// normalizeLocalDependencyArg resolves a local-folder argument to the
+// relative path (from the project directory) stored in boss.json. The stored
+// path is the true relative path: `boss install ../` in sample/ stores "..",
+// which is the parent folder itself — appending the folder's name (as in
+// "../mylib") would point at a child of the parent instead.
+func normalizeLocalDependencyArg(arg string) (string, error) {
+	projectDir := env.GetCurrentDir()
+	abs := filepath.FromSlash(arg)
+	if !filepath.IsAbs(abs) {
+		abs = filepath.Join(projectDir, abs)
+	}
+	abs = filepath.Clean(abs)
+
+	info, err := os.Stat(abs)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return "", fmt.Errorf("local dependency %q not found: %s", arg, abs)
+		}
+		return "", fmt.Errorf("local dependency %q cannot be accessed: %w", arg, err)
+	}
+	if !info.IsDir() {
+		return "", fmt.Errorf("local dependency %q is not a directory: %s", arg, abs)
+	}
+	if samePath(abs, projectDir) {
+		return "", fmt.Errorf("local dependency %q is the project itself; a project cannot depend on itself", arg)
+	}
+	if _, err := os.Stat(filepath.Join(abs, consts.FilePackage)); err != nil {
+		if os.IsNotExist(err) {
+			return "", fmt.Errorf("local dependency %q has no %s; only a folder with a boss.json can be installed", arg, consts.FilePackage)
+		}
+		return "", fmt.Errorf("local dependency %q: cannot read %s: %w", arg, consts.FilePackage, err)
+	}
+
+	rel, err := filepath.Rel(projectDir, abs)
+	if err != nil {
+		// Different volume (Windows): keep the absolute path.
+		return filepath.ToSlash(abs), nil
+	}
+	return filepath.ToSlash(rel), nil
+}
+
+// samePath reports whether two paths name the same directory, following
+// symlinks when both paths exist.
+func samePath(a, b string) bool {
+	if a == b {
+		return true
+	}
+	if resolved, err := filepath.EvalSymlinks(a); err == nil {
+		a = resolved
+	}
+	if resolved, err := filepath.EvalSymlinks(b); err == nil {
+		b = resolved
+	}
+	return filepath.Clean(a) == filepath.Clean(b)
+}
+
+// rebaseLocalDependencies rewrites the local-folder dependency keys of pkg
+// so they are relative to the project directory instead of baseDir, the
+// folder the package was loaded from. Dependency keys in a boss.json are
+// relative to that package's own folder, so without rebasing a nested local
+// dependency would resolve against the wrong directory. Absolute keys are
+// kept as-is. Only the in-memory package is changed, never the file.
+func rebaseLocalDependencies(pkg *domain.Package, baseDir string) {
+	if pkg == nil || len(pkg.Dependencies) == 0 {
+		return
+	}
+	projectDir := env.GetCurrentDir()
+	keys := make([]string, 0, len(pkg.Dependencies))
+	for key := range pkg.Dependencies {
+		keys = append(keys, key)
+	}
+	for _, key := range keys {
+		if !domain.IsLocalPath(key) {
+			continue
+		}
+		version := pkg.Dependencies[key]
+		abs := filepath.FromSlash(key)
+		if !filepath.IsAbs(abs) {
+			abs = filepath.Join(baseDir, abs)
+		}
+		abs = filepath.Clean(abs)
+		rel, err := filepath.Rel(projectDir, abs)
+		if err != nil {
+			rel = filepath.ToSlash(abs)
+		} else {
+			rel = filepath.ToSlash(rel)
+		}
+		if rel != key {
+			delete(pkg.Dependencies, key)
+			pkg.Dependencies[rel] = version
+		}
+	}
+}
+
+// linkLocalModule makes the local folder available as modules/<name> via a
+// symlink, without copying its files. An existing entry under that name is
+// replaced: a symlink pointing at the same folder is kept, anything else
+// (a stale link or a directory left by a previous install) is removed
+// first. The link target is relative when possible so the project tree
+// stays relocatable; it falls back to absolute when the paths share no
+// common root (e.g. different Windows volumes).
+func linkLocalModule(modulesDir, name, target string) error {
+	linkPath := filepath.Join(modulesDir, name)
+	if info, err := os.Lstat(linkPath); err == nil {
+		if info.Mode()&os.ModeSymlink != 0 {
+			if existing, err := os.Readlink(linkPath); err == nil {
+				existingAbs := existing
+				if !filepath.IsAbs(existingAbs) {
+					existingAbs = filepath.Join(modulesDir, existing)
+				}
+				if samePath(existingAbs, target) {
+					return nil
+				}
+			}
+			if err := os.Remove(linkPath); err != nil {
+				return fmt.Errorf("could not replace link %s: %w", linkPath, err)
+			}
+		} else if err := os.RemoveAll(linkPath); err != nil {
+			return fmt.Errorf("could not remove previous module directory %s: %w", linkPath, err)
+		}
+	} else if !os.IsNotExist(err) {
+		return fmt.Errorf("could not inspect module path %s: %w", linkPath, err)
+	}
+
+	if err := os.MkdirAll(modulesDir, 0750); err != nil {
+		return fmt.Errorf("could not create modules directory %s: %w", modulesDir, err)
+	}
+
+	targetArg := target
+	if rel, err := filepath.Rel(modulesDir, target); err == nil {
+		targetArg = rel
+	}
+	if err := os.Symlink(targetArg, linkPath); err != nil {
+		return fmt.Errorf("could not link local dependency %q to %s: %w", target, linkPath, err)
+	}
+	return nil
+}
+
 // EnsureDependency ensures that the dependencies are added to the package.
 func EnsureDependency(pkg *domain.Package, args []string) {
 	for _, dependency := range args {
+		if domain.IsLocalPath(dependency) {
+			// A local folder is stored by its (normalized) path, not as a
+			// repository URL, and it carries no meaningful version.
+			normalized, err := normalizeLocalDependencyArg(dependency)
+			if err != nil {
+				msg.Die("❌ %s", err)
+			}
+			pkg.AddDependency(normalized, consts.MinimalDependencyVersion)
+			continue
+		}
+
 		dependency = ParseDependency(dependency)
 
 		dep, ver := parseURLAndVersion(dependency)
@@ -94,6 +273,11 @@ func ParseDependency(dependencyName string) string {
 	if strings.HasPrefix(dependencyName, "git@") ||
 		strings.HasPrefix(dependencyName, "http://") ||
 		strings.HasPrefix(dependencyName, "https://") {
+		return dependencyName
+	}
+	if domain.IsLocalPath(dependencyName) {
+		// A local folder is not a repository: return it unchanged instead
+		// of prefixing it into a bogus "github.com/..." URL.
 		return dependencyName
 	}
 	if !reHasSlash.MatchString(dependencyName) {
