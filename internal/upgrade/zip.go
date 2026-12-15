@@ -30,7 +30,7 @@ func getAssetFromFile(file *os.File, assetName string) ([]byte, error) {
 // binaryName returns the name of the boss binary inside the release archive.
 // GoReleaser places the binary at the archive root.
 func binaryName() string {
-	if runtime.GOOS == "windows" {
+	if runtime.GOOS == goosWindows {
 		return "boss.exe"
 	}
 	return "boss"

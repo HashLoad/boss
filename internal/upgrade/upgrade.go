@@ -82,11 +82,15 @@ func apply(buff []byte) error {
 	})
 }
 
+// goosWindows is the GOOS value for Windows, shared by the GoReleaser
+// asset naming and the archive layout below.
+const goosWindows = "windows"
+
 // getAssetName returns the release asset name as produced by GoReleaser
 // (see the name_template in .goreleaser.yaml).
 func getAssetName() string {
 	ext := "tar.gz"
-	if runtime.GOOS == "windows" {
+	if runtime.GOOS == goosWindows {
 		ext = "zip"
 	}
 
@@ -96,7 +100,7 @@ func getAssetName() string {
 // goReleaserOS maps runtime.GOOS to the title-cased OS used in GoReleaser asset names.
 func goReleaserOS(goos string) string {
 	switch goos {
-	case "windows":
+	case goosWindows:
 		return "Windows"
 	case "darwin":
 		return "Darwin"
