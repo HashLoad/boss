@@ -12,6 +12,7 @@ import (
 
 	goGit "github.com/go-git/go-git/v5"
 	"github.com/hashload/boss/internal/core/domain"
+	"github.com/hashload/boss/internal/core/services/paths"
 	"github.com/hashload/boss/pkg/consts"
 	"github.com/hashload/boss/pkg/env"
 	"github.com/hashload/boss/pkg/msg"
@@ -22,7 +23,7 @@ import (
 // its sources: no boss.json, no mainsrc, or a mainsrc that is the module
 // root itself (".", "./" or empty).
 func MainSrcPaths(dep domain.Dependency) []string {
-	moduleDir := filepath.Join(env.GetModulesDir(), dep.Name())
+	moduleDir := paths.ModuleDir(env.GetModulesDir(), dep)
 	// Scope the read to the module directory so a crafted dependency name
 	// cannot escape it (gosec G304).
 	root, err := os.OpenRoot(moduleDir)
@@ -113,7 +114,7 @@ func PruneToMainSrc(dep domain.Dependency) bool {
 		return false
 	}
 
-	moduleDir := filepath.Join(env.GetModulesDir(), dep.Name())
+	moduleDir := paths.ModuleDir(env.GetModulesDir(), dep)
 
 	existing := false
 	for _, src := range mainSrcs {

@@ -14,6 +14,7 @@ import (
 	git2 "github.com/go-git/go-git/v5"
 	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/hashload/boss/internal/core/domain"
+	"github.com/hashload/boss/internal/core/services/paths"
 	"github.com/hashload/boss/pkg/env"
 	"github.com/hashload/boss/pkg/msg"
 )
@@ -57,7 +58,7 @@ func UpdateCacheNative(dep domain.Dependency) (*git2.Repository, error) {
 func doClone(dep domain.Dependency) error {
 	checkHasGitClient()
 
-	dirModule := filepath.Join(env.GetModulesDir(), dep.Name())
+	dirModule := paths.ModuleDir(env.GetModulesDir(), dep)
 	dir := "--separate-git-dir=" + filepath.Join(env.GetCacheDir(), dep.HashName())
 
 	err := os.RemoveAll(dirModule)
@@ -96,14 +97,14 @@ func doClone(dep domain.Dependency) error {
 
 func writeDotGitFile(dep domain.Dependency) {
 	mask := fmt.Sprintf("gitdir: %s\n", filepath.Join(env.GetCacheDir(), dep.HashName()))
-	path := filepath.Join(env.GetModulesDir(), dep.Name(), ".git")
+	path := filepath.Join(paths.ModuleDir(env.GetModulesDir(), dep), ".git")
 	_ = os.WriteFile(path, []byte(mask), 0600)
 }
 
 func getWrapperFetch(dep domain.Dependency) error {
 	checkHasGitClient()
 
-	dirModule := filepath.Join(env.GetModulesDir(), dep.Name())
+	dirModule := paths.ModuleDir(env.GetModulesDir(), dep)
 
 	if _, err := os.Stat(dirModule); os.IsNotExist(err) {
 		err = os.MkdirAll(dirModule, 0600)
@@ -139,7 +140,7 @@ func getWrapperFetch(dep domain.Dependency) error {
 }
 
 func initSubmodulesNative(dep domain.Dependency) error {
-	dirModule := filepath.Join(env.GetModulesDir(), dep.Name())
+	dirModule := paths.ModuleDir(env.GetModulesDir(), dep)
 	cmd := gitCommand("submodule", "update", "--init", "--recursive")
 	cmd.Dir = dirModule
 
@@ -151,7 +152,7 @@ func initSubmodulesNative(dep domain.Dependency) error {
 
 // CheckoutNative switches the dependency repository to the given reference using system git.
 func CheckoutNative(dep domain.Dependency, referenceName plumbing.ReferenceName) error {
-	dirModule := filepath.Join(env.GetModulesDir(), dep.Name())
+	dirModule := paths.ModuleDir(env.GetModulesDir(), dep)
 	writeDotGitFile(dep)
 	defer func() { _ = os.Remove(filepath.Join(dirModule, ".git")) }()
 	cmd := gitCommand("checkout", "-f", referenceName.Short())
@@ -161,7 +162,7 @@ func CheckoutNative(dep domain.Dependency, referenceName plumbing.ReferenceName)
 
 // PullNative fetches and merges updates using system git.
 func PullNative(dep domain.Dependency) error {
-	dirModule := filepath.Join(env.GetModulesDir(), dep.Name())
+	dirModule := paths.ModuleDir(env.GetModulesDir(), dep)
 	writeDotGitFile(dep)
 	defer func() { _ = os.Remove(filepath.Join(dirModule, ".git")) }()
 	cmd := gitCommand("pull", "--force")

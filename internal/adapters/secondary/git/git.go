@@ -3,13 +3,12 @@
 package gitadapter
 
 import (
-	"path/filepath"
-
 	"github.com/go-git/go-billy/v5/osfs"
 	goGit "github.com/go-git/go-git/v5"
 	gitConfig "github.com/go-git/go-git/v5/config"
 	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/hashload/boss/internal/core/domain"
+	"github.com/hashload/boss/internal/core/services/paths"
 	"github.com/hashload/boss/pkg/consts"
 	"github.com/hashload/boss/pkg/env"
 	"github.com/hashload/boss/pkg/msg"
@@ -158,7 +157,7 @@ func GetRepository(dep domain.Dependency) *goGit.Repository {
 	// GetRepository is used in places where we already have a cloned repo
 	// So we don't need config for EnsureCacheDir check
 	cache := makeStorageCacheWithoutEnsure(dep)
-	dir := osfs.New(filepath.Join(env.GetModulesDir(), dep.Name()))
+	dir := osfs.New(paths.ModuleDir(env.GetModulesDir(), dep))
 	repository, err := goGit.Open(cache, dir)
 	if err != nil {
 		msg.Err("❌ Error on open repository %s: %s", dep.Repository, err)
