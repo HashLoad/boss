@@ -162,7 +162,8 @@ func TestUpdateLibraryPathProject_NoSetupLeavesPlatformGroupsUntouched(t *testin
 		t.Fatalf("Failed to write dummy.pas: %v", err)
 	}
 	depBossJSON := `{"name": "mydep", "mainsrc": "src"}`
-	if err := os.WriteFile(filepath.Join(tempDir, "modules", "mydep", "boss.json"), []byte(depBossJSON), 0600); err != nil {
+	depBossJSONPath := filepath.Join(tempDir, "modules", "mydep", "boss.json")
+	if err := os.WriteFile(depBossJSONPath, []byte(depBossJSON), 0600); err != nil {
 		t.Fatalf("Failed to write dependency boss.json: %v", err)
 	}
 
