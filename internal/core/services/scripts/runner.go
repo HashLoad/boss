@@ -46,18 +46,23 @@ func RunCmd(name string, args ...string) {
 }
 
 // Run executes a script defined in the package.
-func Run(args []string) {
-	if packageData, err := pkgmanager.LoadPackage(); err != nil {
-		msg.Err("❌ %s", err.Error())
-	} else {
-		if packageData.Scripts == nil {
-			msg.Die(errors.New("script not exists").Error())
-		}
-
-		if command, ok := packageData.Scripts[args[0]]; !ok {
-			msg.Err("❌ %s", errors.New("script not exists").Error())
-		} else {
-			RunCmd(command, args[1:]...)
-		}
+// It returns an error instead of exiting the process when the package
+// has no scripts or the requested script does not exist.
+func Run(args []string) error {
+	if len(args) == 0 {
+		return errors.New("no script name provided")
 	}
+	packageData, err := pkgmanager.LoadPackage()
+	if err != nil {
+		return err
+	}
+	if packageData.Scripts == nil {
+		return errors.New("script not exists")
+	}
+	command, ok := packageData.Scripts[args[0]]
+	if !ok {
+		return errors.New("script not exists")
+	}
+	RunCmd(command, args[1:]...)
+	return nil
 }
