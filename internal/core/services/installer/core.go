@@ -47,6 +47,12 @@ type installContext struct {
 	depManager       *DependencyManager
 	requestedDeps    map[string]bool // Track which dependencies were explicitly requested
 	layout           *moduleLayout   // Resolves on-disk folder names (issue #315)
+	// preInstalled records the dependency keys present in the lock before
+	// this run, so the summary can tell a fresh install ("installed")
+	// apart from a dependency that was already in this project
+	// ("updated"). The lock is captured here because it mutates during
+	// the run as dependencies are installed.
+	preInstalled map[string]bool
 }
 
 //nolint:lll // Function signature readability
@@ -60,6 +66,11 @@ func newInstallContext(config env.ConfigProvider, pkg *domain.Package, options I
 		for _, arg := range options.Args {
 			requestedDeps[strings.ToLower(requestedDependencyName(arg))] = true
 		}
+	}
+
+	preInstalled := make(map[string]bool, len(pkg.Lock.Installed))
+	for key := range pkg.Lock.Installed {
+		preInstalled[key] = true
 	}
 
 	return &installContext{
@@ -77,6 +88,7 @@ func newInstallContext(config env.ConfigProvider, pkg *domain.Package, options I
 		depManager:       NewDefaultDependencyManager(config),
 		requestedDeps:    requestedDeps,
 		layout:           newModuleLayout(env.GetModulesDir(), &pkg.Lock),
+		preInstalled:     preInstalled,
 	}
 }
 
@@ -207,6 +219,10 @@ func finishInstall(
 	librarypath.UpdateLibraryPath(pkg)
 
 	compiler.Build(pkg, options.Compiler, options.Platform)
+	// A build failure is an install failure for the summary: the
+	// dependency was installed but its packages did not compile, so it
+	// must not count as installed or updated.
+	ic.markBuildFailures(dependencies)
 	if err := pkgmanager.SavePackageCurrent(pkg); err != nil {
 		ic.warnSave("package", err)
 	}
@@ -534,7 +550,7 @@ func (ic *installContext) installLocalModule(dep domain.Dependency, depName stri
 		return err
 	}
 
-	ic.reportInstallResult(depName, warning)
+	ic.reportInstallResult(dep, depName, warning)
 	return nil
 }
 
@@ -743,7 +759,7 @@ func (ic *installContext) installDependency(
 		return err
 	}
 
-	ic.reportInstallResult(depName, warning)
+	ic.reportInstallResult(dep, depName, warning)
 	return nil
 }
 
@@ -773,8 +789,14 @@ func (ic *installContext) reportSkipped(depName, reason string) {
 	}
 }
 
-func (ic *installContext) reportInstallResult(depName, warning string) {
+func (ic *installContext) reportInstallResult(dep domain.Dependency, depName, warning string) {
 	ic.installed++
+	// A dependency that was already in this project before the run counts
+	// as "updated", not "installed" — whether it came from the global
+	// cache is irrelevant to the project.
+	if ic.preInstalled[dep.GetKey()] {
+		ic.progress.MarkUpdated(depName)
+	}
 	if warning != "" {
 		ic.progress.SetWarning(depName, warning)
 		if !ic.progress.IsEnabled() {
@@ -786,6 +808,20 @@ func (ic *installContext) reportInstallResult(depName, warning string) {
 		if !ic.progress.IsEnabled() {
 			msg.Info("  ✅️ %s installed successfully", depName)
 		}
+	}
+}
+
+// markBuildFailures records dependencies whose packages failed to compile
+// (flagged on the in-memory lock by the build) as failed in the summary.
+// It runs after progress.Stop(), so it only updates the recorded outcome,
+// not the display.
+func (ic *installContext) markBuildFailures(dependencies []domain.Dependency) {
+	for _, dep := range dependencies {
+		locked, ok := ic.rootLocked.Installed[dep.GetKey()]
+		if !ok || !locked.Failed {
+			continue
+		}
+		ic.progress.SetFailed(dep.Name(), errors.New(consts.StatusMsgBuildError))
 	}
 }
 

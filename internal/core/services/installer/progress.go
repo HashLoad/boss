@@ -89,9 +89,12 @@ type ProgressTracker struct {
 	tracker.Tracker[DependencyStatus]
 
 	mu sync.Mutex
-	// updated records the dependencies that went through a cache update
-	// (as opposed to a fresh download), so the final summary can tell
-	// "updated" apart from "installed".
+	// updated records the dependencies that were already present in this
+	// project before the run (per the pre-run lock) and completed now, so
+	// the final summary can tell "updated" apart from "installed". It is
+	// set by MarkUpdated at report time — not by SetUpdating, which only
+	// changes the displayed phase for a cache fetch and says nothing
+	// about whether the dependency was already in this project.
 	updated map[string]bool
 	// final records the last final status (completed, skipped, failed,
 	// warning) of each dependency. It lives on the ProgressTracker rather
@@ -103,9 +106,10 @@ type ProgressTracker struct {
 
 // InstallSummary counts the final outcome of every tracked dependency.
 type InstallSummary struct {
-	// Installed counts dependencies downloaded and installed fresh.
+	// Installed counts dependencies added to this project in this run.
 	Installed int
-	// Updated counts dependencies that were already cached and updated.
+	// Updated counts dependencies that were already present in this project
+	// and completed in this run.
 	Updated int
 	// UpToDate counts dependencies that were skipped because they were
 	// already installed at the required version.
@@ -228,15 +232,25 @@ func (pt *ProgressTracker) SetDownloading(depName string, message string) {
 	pt.UpdateStatus(depName, StatusDownloading, message)
 }
 
-// SetUpdating sets the status to updating with a message.
+// SetUpdating sets the status to updating with a message. It only changes
+// the displayed phase: whether the dependency counts as "updated" in the
+// summary is decided at report time from the pre-run lock (see MarkUpdated),
+// because a cache fetch says nothing about whether the dependency was
+// already in this project.
 func (pt *ProgressTracker) SetUpdating(depName string, message string) {
+	pt.UpdateStatus(depName, StatusUpdating, message)
+}
+
+// MarkUpdated records that a dependency was already present in this project
+// before the run and completed now, so the summary counts it as "updated"
+// instead of "installed". It does not change the displayed status.
+func (pt *ProgressTracker) MarkUpdated(depName string) {
 	pt.mu.Lock()
 	if pt.updated == nil {
 		pt.updated = make(map[string]bool)
 	}
 	pt.updated[depName] = true
 	pt.mu.Unlock()
-	pt.UpdateStatus(depName, StatusUpdating, message)
 }
 
 // SetChecking sets the status to checking with a message.

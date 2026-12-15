@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hashload/boss/internal/core/domain"
 	"github.com/hashload/boss/internal/core/services/tracker"
 	"github.com/hashload/boss/pkg/msg"
 	"github.com/pterm/pterm"
@@ -63,16 +64,23 @@ func TestInstallContext_ReportMethodsRecordFinalStatusWhenTrackerDisabled(t *tes
 	if progress.IsEnabled() {
 		t.Fatal("expected the Null tracker to be disabled")
 	}
-	ctx := &installContext{progress: progress}
+	alpha := domain.Dependency{Repository: "github.com/example/alpha"}
+	beta := domain.Dependency{Repository: "github.com/example/beta"}
+	ctx := &installContext{
+		progress: progress,
+		// beta was already in this project before the run, so it counts
+		// as "updated" at report time (see MarkUpdated); alpha is fresh.
+		preInstalled: map[string]bool{beta.GetKey(): true},
+	}
 
 	msg.SetQuietMode(true)
 	t.Cleanup(func() { msg.SetQuietMode(false) })
 
-	// One fresh install, one cache update, one up-to-date dep — the same
-	// mix the non-quiet run reports.
+	// One fresh install, one dependency already in the project (updated),
+	// one up-to-date dep — the same mix the non-quiet run reports.
 	progress.SetUpdating("beta", "")
-	ctx.reportInstallResult("alpha", "")
-	ctx.reportInstallResult("beta", "")
+	ctx.reportInstallResult(alpha, "alpha", "")
+	ctx.reportInstallResult(beta, "beta", "")
 	ctx.reportSkipped("gamma", "already up to date")
 
 	summary := progress.Summary()
