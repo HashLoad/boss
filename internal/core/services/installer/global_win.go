@@ -20,14 +20,10 @@ import (
 )
 
 // GlobalInstall installs dependencies globally (Windows implementation).
-func GlobalInstall(config env.ConfigProvider, args []string, pkg *domain.Package, lockedVersion bool, noSave bool) {
+func GlobalInstall(config env.ConfigProvider, options InstallOptions, pkg *domain.Package) {
 	// TODO noSave
-	EnsureDependency(pkg, args)
-	if err := DoInstall(config, InstallOptions{
-		Args:          args,
-		LockedVersion: lockedVersion,
-		NoSave:        noSave,
-	}, pkg); err != nil {
+	EnsureDependency(pkg, options.Args)
+	if err := DoInstall(config, options, pkg); err != nil {
 		msg.Die("❌ %s", err)
 	}
 	doInstallPackages()
