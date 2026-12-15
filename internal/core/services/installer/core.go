@@ -780,9 +780,11 @@ func (ic *installContext) reportStatus(depName, progressStatus, infoPrefix strin
 
 func (ic *installContext) reportSkipped(depName, reason string) {
 	ic.skipped++
-	if ic.progress.IsEnabled() {
-		ic.progress.SetSkipped(depName, reason)
-	} else {
+	// Record the final status even when the tracker is disabled (quiet or
+	// debug mode): UpdateStatus is a no-op on the Null tracker, and the
+	// summary reads these records — otherwise the -q summary is all zeros.
+	ic.progress.SetSkipped(depName, reason)
+	if !ic.progress.IsEnabled() {
 		msg.Info("  ✅️ %s already installed", depName)
 	}
 }
@@ -795,18 +797,15 @@ func (ic *installContext) reportInstallResult(dep domain.Dependency, depName, wa
 	if ic.preInstalled[dep.GetKey()] {
 		ic.progress.MarkUpdated(depName)
 	}
-	//nolint:nestif // Complex warning handling
 	if warning != "" {
-		if ic.progress.IsEnabled() {
-			ic.progress.SetWarning(depName, warning)
-		} else {
+		ic.progress.SetWarning(depName, warning)
+		if !ic.progress.IsEnabled() {
 			msg.Warn("  ⚠️ %s: %s", depName, warning)
 		}
 		ic.addWarning(fmt.Sprintf("%s: %s", depName, warning))
 	} else {
-		if ic.progress.IsEnabled() {
-			ic.progress.SetCompleted(depName)
-		} else {
+		ic.progress.SetCompleted(depName)
+		if !ic.progress.IsEnabled() {
 			msg.Info("  ✅️ %s installed successfully", depName)
 		}
 	}
