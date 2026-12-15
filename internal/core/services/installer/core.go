@@ -54,8 +54,7 @@ func newInstallContext(config env.ConfigProvider, pkg *domain.Package, options I
 	requestedDeps := make(map[string]bool)
 	if len(options.Args) > 0 {
 		for _, arg := range options.Args {
-			normalized := ParseDependency(arg)
-			requestedDeps[normalized] = true
+			requestedDeps[strings.ToLower(requestedDependencyName(arg))] = true
 		}
 	}
 
@@ -172,9 +171,12 @@ func collectDependenciesToInstall(pkg *domain.Package, args []string) []domain.D
 
 	var filtered []domain.Dependency
 	for _, arg := range args {
-		normalized := ParseDependency(arg)
+		// Compare by normalized name: boss.json keys may lack the protocol
+		// prefix the user typed, and the argument may carry a version suffix
+		// (EnsureDependency strips both on save).
+		requestedName := requestedDependencyName(arg)
 		for _, dep := range allDeps {
-			if dep.Repository == normalized {
+			if strings.EqualFold(dep.Name(), requestedName) {
 				filtered = append(filtered, dep)
 				break
 			}
@@ -201,7 +203,7 @@ func (ic *installContext) ensureDependencies(pkg *domain.Package) ([]domain.Depe
 	var deps []domain.Dependency
 	if pkg == ic.root && len(ic.requestedDeps) > 0 {
 		for _, dep := range allDeps {
-			if ic.requestedDeps[dep.Repository] {
+			if ic.requestedDeps[strings.ToLower(dep.Name())] {
 				deps = append(deps, dep)
 			}
 		}
@@ -532,17 +534,22 @@ func (ic *installContext) checkoutAndUpdate(
 		return err
 	}
 
-	if !ic.progress.IsEnabled() {
-		msg.Debug("  📥 Pulling latest changes for %s", dep.Name())
-	}
-	err = git.Pull(ic.config, dep)
-
-	if err != nil && !errors.Is(err, goGit.NoErrAlreadyUpToDate) {
-		warnMsg := fmt.Sprintf("Error on pull from dependency %s\n%s", dep.Repository, err)
+	// Pulling only makes sense on a branch; a tag checkout leaves the
+	// worktree in detached HEAD state, where git pull fails with
+	// "You are not currently on a branch."
+	if referenceName.IsBranch() {
 		if !ic.progress.IsEnabled() {
-			msg.Warn("  " + warnMsg)
+			msg.Debug("  📥 Pulling latest changes for %s", dep.Name())
 		}
-		ic.addWarning(fmt.Sprintf("%s: %s", dep.Name(), warnMsg))
+		err = git.Pull(ic.config, dep)
+
+		if err != nil && !errors.Is(err, goGit.NoErrAlreadyUpToDate) {
+			warnMsg := fmt.Sprintf("Error on pull from dependency %s\n%s", dep.Repository, err)
+			if !ic.progress.IsEnabled() {
+				msg.Warn("  " + warnMsg)
+			}
+			ic.addWarning(fmt.Sprintf("%s: %s", dep.Name(), warnMsg))
+		}
 	}
 
 	// Normalize line endings to CRLF on Windows (Issue #197)
@@ -634,6 +641,10 @@ func (ic *installContext) verifyDependencyCompatibility(dep domain.Dependency) (
 	depPath := filepath.Join(ic.modulesDir, dep.Name())
 	depPkg, err := pkgmanager.LoadPackageOther(filepath.Join(depPath, "boss.json"))
 	if err != nil {
+		// A dependency without a boss.json declares no engine constraints.
+		if errors.Is(err, os.ErrNotExist) {
+			return "", nil
+		}
 		return "", err
 	}
 

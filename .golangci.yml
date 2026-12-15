@@ -115,7 +115,7 @@ linters:
     exhaustive:
       check:
         - switch
-        - map
+        - mapliteral
 
     exhaustruct:
       exclude:
