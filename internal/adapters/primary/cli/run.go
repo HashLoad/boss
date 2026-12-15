@@ -3,6 +3,7 @@ package cli
 
 import (
 	"github.com/hashload/boss/internal/core/services/scripts"
+	"github.com/hashload/boss/pkg/msg"
 	"github.com/spf13/cobra"
 )
 
@@ -13,7 +14,9 @@ func runCmdRegister(root *cobra.Command) {
 		Short: "Run cmd script",
 		Long:  `Run cmd script`,
 		Run: func(_ *cobra.Command, args []string) {
-			scripts.Run(args)
+			if err := scripts.Run(args); err != nil {
+				msg.Err("❌ %s", err.Error())
+			}
 		},
 	}
 

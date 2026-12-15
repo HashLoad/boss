@@ -48,7 +48,9 @@ func TestRun_KnownScript(t *testing.T) {
 		t.Fatal(err)
 	}
 	// "echo" is a single-word command, so RunCmd runs it with no arguments.
-	scripts.Run([]string{"hello"})
+	if err := scripts.Run([]string{"hello"}); err != nil {
+		t.Fatalf("Run(known script) error = %v, want nil", err)
+	}
 }
 
 func TestRun_UnknownScript(t *testing.T) {
@@ -59,5 +61,40 @@ func TestRun_UnknownScript(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Unknown script name: reported as an error, no panic.
-	scripts.Run([]string{"missing"})
+	if err := scripts.Run([]string{"missing"}); err == nil {
+		t.Fatal("Run(unknown script) error = nil, want \"script not exists\"")
+	}
+}
+
+func TestRun_NoBossJSONReturnsError(t *testing.T) {
+	// Regression test for #338: with no boss.json, Run used to call
+	// msg.Die (os.Exit) instead of returning an error, killing the
+	// process — including the test process itself.
+	dir := t.TempDir()
+	t.Chdir(dir)
+	if err := scripts.Run([]string{"hello"}); err == nil {
+		t.Fatal("Run() with no boss.json error = nil, want an error")
+	}
+}
+
+func TestRun_NoScriptsReturnsError(t *testing.T) {
+	// A boss.json without a "scripts" section must also return an
+	// error instead of exiting the process.
+	dir := t.TempDir()
+	t.Chdir(dir)
+	bossJSON := `{"name":"testapp","version":"1.0.0"}`
+	if err := os.WriteFile(filepath.Join(dir, "boss.json"), []byte(bossJSON), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := scripts.Run([]string{"hello"}); err == nil {
+		t.Fatal("Run() with no scripts error = nil, want an error")
+	}
+}
+
+func TestRun_NoArgsReturnsError(t *testing.T) {
+	// `boss run` with no script name must return an error instead of
+	// panicking on args[0].
+	if err := scripts.Run(nil); err == nil {
+		t.Fatal("Run(nil) error = nil, want an error")
+	}
 }
