@@ -18,19 +18,36 @@ func GetDcc32DirByCmd() []string {
 		return []string{}
 	}
 
-	outputStr := strings.ReplaceAll(string(output), "\t", "")
-	outputStr = strings.ReplaceAll(outputStr, "\r", "")
-
-	if len(strings.ReplaceAll(outputStr, "\n", "")) == 0 {
-		return []string{}
-	}
-
 	installations := []string{}
-	for value := range strings.SplitSeq(outputStr, "\n") {
-		if len(strings.TrimSpace(value)) > 0 {
-			installations = append(installations, filepath.Dir(value))
-		}
+	for _, exePath := range parseWhereOutput(string(output)) {
+		installations = append(installations, filepath.Dir(exePath))
 	}
 
 	return installations
+}
+
+// parseWhereOutput returns the dcc32.exe paths listed in `where` output,
+// splitting on any line break (\n, \r\n or bare \r). The old code deleted
+// \r before splitting on \n, which fused \r-separated lines into one
+// entry — and the fused entry became a stored Delphi path of two paths
+// concatenated with no separator.
+func parseWhereOutput(output string) []string {
+	output = strings.ReplaceAll(output, "\t", "")
+	// Normalize every line break to \n first: deleting \r outright
+	// would fuse lines separated by a bare \r.
+	output = strings.ReplaceAll(output, "\r\n", "\n")
+	output = strings.ReplaceAll(output, "\r", "\n")
+
+	if len(strings.ReplaceAll(output, "\n", "")) == 0 {
+		return []string{}
+	}
+
+	paths := []string{}
+	for value := range strings.SplitSeq(output, "\n") {
+		if len(strings.TrimSpace(value)) > 0 {
+			paths = append(paths, value)
+		}
+	}
+
+	return paths
 }

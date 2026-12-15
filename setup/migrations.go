@@ -114,9 +114,25 @@ func decryptLegacy(repo, field, value string) (string, bool) {
 	return decrypted, true
 }
 
+// internalModulesReinstalled records that a cleanup migration already
+// reinstalled the internal modules in this process. Migrations 4, 5 and 7
+// all run cleanup(), and installModules() installs the same modules right
+// after — without this guard the same install ran up to four times on a
+// fresh configuration, with full output each time.
+//
+//nolint:gochecknoglobals // Run-scoped guard for one process
+var internalModulesReinstalled bool
+
 // cleanup cleans up the internal global directory.
 func cleanup() {
 	env.SetInternal(false)
+	if internalModulesReinstalled {
+		// A previous cleanup migration in this run already removed the
+		// lock and reinstalled the internal modules; repeating it would
+		// run the same install again.
+		env.SetInternal(true)
+		return
+	}
 	env.GlobalConfiguration().LastInternalUpdate = time.Now().AddDate(-1000, 0, 0)
 	modulesDir := filepath.Join(env.GetBossHome(), consts.FolderDependencies, env.HashDelphiPath())
 	if _, err := os.Stat(modulesDir); os.IsNotExist(err) {
@@ -131,11 +147,15 @@ func cleanup() {
 		return
 	}
 
+	// The startup install of internal modules runs quietly: it is
+	// housekeeping for every command, not something the user asked for.
 	installer.GlobalInstall(env.GlobalConfiguration(), installer.InstallOptions{
 		Args:          []string{},
 		LockedVersion: false,
 		NoSave:        false,
+		Quiet:         true,
 	}, modules)
+	internalModulesReinstalled = true
 	env.SetInternal(true)
 }
 

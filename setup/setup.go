@@ -101,11 +101,16 @@ func installModules(modules []string) {
 	env.GlobalConfiguration().LastInternalUpdate = time.Now()
 	env.GlobalConfiguration().SaveConfiguration()
 
-	installer.GlobalInstall(env.GlobalConfiguration(), installer.InstallOptions{
-		Args:          modules,
-		LockedVersion: false,
-		NoSave:        false,
-	}, pkg)
+	if !internalModulesReinstalled {
+		// The startup install of internal modules runs quietly: it is
+		// housekeeping for every command, not something the user asked for.
+		installer.GlobalInstall(env.GlobalConfiguration(), installer.InstallOptions{
+			Args:          modules,
+			LockedVersion: false,
+			NoSave:        false,
+			Quiet:         true,
+		}, pkg)
+	}
 	moveBptIdentifier()
 }
 
@@ -131,7 +136,16 @@ func moveBptIdentifier() {
 // initializeDelphiVersion initializes the delphi version.
 func initializeDelphiVersion() {
 	if len(env.GlobalConfiguration().DelphiPath) != 0 {
-		return
+		// A stored path that no longer exists (or is not a directory) is
+		// corrupt — e.g. two paths concatenated by a broken detection —
+		// and breaks version detection and the compiler path downstream.
+		// Clear it so detection runs again instead of trusting it.
+		if info, err := os.Stat(env.GlobalConfiguration().DelphiPath); err != nil || !info.IsDir() {
+			env.GlobalConfiguration().DelphiPath = ""
+			env.GlobalConfiguration().SaveConfiguration()
+		} else {
+			return
+		}
 	}
 	dcc32DirByCmd := dcc32.GetDcc32DirByCmd()
 	if len(dcc32DirByCmd) != 0 {
