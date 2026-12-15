@@ -2,7 +2,6 @@
 package dcc32
 
 import (
-	"strings"
 	"testing"
 )
 
@@ -17,58 +16,67 @@ func TestGetDcc32DirByCmd(_ *testing.T) {
 	_ = result
 }
 
-// TestGetDcc32DirByCmd_ProcessOutput tests output processing logic.
-func TestGetDcc32DirByCmd_ProcessOutput(t *testing.T) {
-	// Test the string processing logic used in GetDcc32DirByCmd
+// TestParseWhereOutput tests the parsing of `where dcc32` output.
+func TestParseWhereOutput(t *testing.T) {
 	testCases := []struct {
 		name     string
 		input    string
-		expected int
+		expected []string
 	}{
 		{
 			name:     "empty output",
 			input:    "",
-			expected: 0,
+			expected: []string{},
 		},
 		{
 			name:     "single path",
-			input:    "C:\\Program Files\\Embarcadero\\Studio\\22.0\\bin\\dcc32.exe\n",
-			expected: 1,
+			input:    `C:\Program Files\Embarcadero\Studio\22.0\bin\dcc32.exe` + "\n",
+			expected: []string{`C:\Program Files\Embarcadero\Studio\22.0\bin\dcc32.exe`},
 		},
 		{
 			name:     "multiple paths",
-			input:    "C:\\path1\\dcc32.exe\nC:\\path2\\dcc32.exe\n",
-			expected: 2,
+			input:    `C:\path1\dcc32.exe` + "\n" + `C:\path2\dcc32.exe` + "\n",
+			expected: []string{`C:\path1\dcc32.exe`, `C:\path2\dcc32.exe`},
 		},
 		{
-			name:     "with tabs and carriage returns",
-			input:    "C:\\path1\\dcc32.exe\r\n\tC:\\path2\\dcc32.exe\r\n",
-			expected: 2,
+			name:     "crlf line breaks",
+			input:    `C:\path1\dcc32.exe` + "\r\n" + `C:\path2\dcc32.exe` + "\r\n",
+			expected: []string{`C:\path1\dcc32.exe`, `C:\path2\dcc32.exe`},
+		},
+		{
+			name:     "tabs and carriage returns",
+			input:    `C:\path1\dcc32.exe` + "\r\n\t" + `C:\path2\dcc32.exe` + "\r\n",
+			expected: []string{`C:\path1\dcc32.exe`, `C:\path2\dcc32.exe`},
+		},
+		{
+			// Regression: bare \r separators used to be deleted before
+			// splitting, fusing two paths into one entry that became a
+			// corrupt stored Delphi path.
+			name: "bare carriage return separators stay separate",
+			input: `C:\Program Files (x86)\Embarcadero\Studio\37.0\bin\dcc32.EXE` +
+				"\r" + `C:\Program Files (x86)\Embarcadero\Studio\37.0\bin64\dcc32.exe` + "\r",
+			expected: []string{
+				`C:\Program Files (x86)\Embarcadero\Studio\37.0\bin\dcc32.EXE`,
+				`C:\Program Files (x86)\Embarcadero\Studio\37.0\bin64\dcc32.exe`,
+			},
+		},
+		{
+			name:     "blank lines are skipped",
+			input:    "\n" + `C:\path1\dcc32.exe` + "\n\n",
+			expected: []string{`C:\path1\dcc32.exe`},
 		},
 	}
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			// Simulate the processing in GetDcc32DirByCmd
-			outputStr := strings.ReplaceAll(tc.input, "\t", "")
-			outputStr = strings.ReplaceAll(outputStr, "\r", "")
-
-			if len(strings.ReplaceAll(outputStr, "\n", "")) == 0 {
-				if tc.expected != 0 {
-					t.Errorf("Expected %d results, got 0", tc.expected)
-				}
-				return
+			got := parseWhereOutput(tc.input)
+			if len(got) != len(tc.expected) {
+				t.Fatalf("parseWhereOutput() = %q, want %q", got, tc.expected)
 			}
-
-			count := 0
-			for _, value := range strings.Split(outputStr, "\n") {
-				if len(strings.TrimSpace(value)) > 0 {
-					count++
+			for i := range got {
+				if got[i] != tc.expected[i] {
+					t.Errorf("parseWhereOutput()[%d] = %q, want %q", i, got[i], tc.expected[i])
 				}
-			}
-
-			if count != tc.expected {
-				t.Errorf("Expected %d results, got %d", tc.expected, count)
 			}
 		})
 	}
