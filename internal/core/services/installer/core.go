@@ -374,7 +374,16 @@ func (ic *installContext) checkIfUpToDate(
 	currentRef := head.Name()
 	needsUpdate := ic.lockSvc.NeedUpdate(ic.rootLocked, dep, referenceName.Short(), ic.modulesDir)
 
-	if !needsUpdate && status.IsClean() && referenceName == currentRef {
+	// Files outside mainsrc are pruned after install (issue #150), so git
+	// reports them as deleted; those deletions alone must not force a
+	// reinstall on every run.
+	if !needsUpdate && referenceName == currentRef && git.IsCleanIgnoringPrunedFiles(status, dep) {
+		// A module installed before the mainsrc filter (or whose mainsrc
+		// changed) may still carry extra folders: prune them now and
+		// refresh the lock hash so the next check sees the pruned tree.
+		if git.PruneToMainSrc(dep) {
+			ic.lockSvc.AddDependency(ic.rootLocked, dep, referenceName.Short(), ic.modulesDir)
+		}
 		ic.reportSkipped(depName, consts.StatusMsgUpToDate)
 		return true, nil
 	}
@@ -528,8 +537,6 @@ func (ic *installContext) checkoutAndUpdate(
 	}
 	err := git.Checkout(ic.config, dep, referenceName)
 
-	ic.lockSvc.AddDependency(ic.rootLocked, dep, referenceName.Short(), ic.modulesDir)
-
 	if err != nil {
 		return err
 	}
@@ -559,6 +566,13 @@ func (ic *installContext) checkoutAndUpdate(
 			msg.Debug("Failed to normalize line endings for %s: %v", dep.Name(), err)
 		}
 	}
+
+	// Keep only mainsrc (plus boss.json) in the module directory (issue #150).
+	git.PruneToMainSrc(dep)
+
+	// Record the lock hash over the final tree, after the pull and the
+	// prune above, so the next run does not see a hash mismatch.
+	ic.lockSvc.AddDependency(ic.rootLocked, dep, referenceName.Short(), ic.modulesDir)
 
 	return nil
 }
