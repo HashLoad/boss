@@ -81,8 +81,6 @@ func GetMain(repository *goGit.Repository) (*gitConfig.Branch, error) {
 
 // GetVersions returns all versions (tags and branches) of the repository.
 func GetVersions(config env.ConfigProvider, repository *goGit.Repository, dep domain.Dependency) []*plumbing.Reference {
-	var result = make([]*plumbing.Reference, 0)
-
 	err := repository.Fetch(&goGit.FetchOptions{
 		Force: true,
 		Prune: true,
@@ -96,6 +94,21 @@ func GetVersions(config env.ConfigProvider, repository *goGit.Repository, dep do
 	if err != nil {
 		msg.Warn("⚠️ Fail to fetch repository %s: %s", dep.Repository, err)
 	}
+
+	return listVersions(repository)
+}
+
+// GetVersionsLocal returns all versions (tags and branches) known locally,
+// without contacting the remote. Use it when the repository was already
+// fetched in this run (e.g. by UpdateCache), so the local refs are current
+// and a second fetch would only repeat the same network round trip.
+func GetVersionsLocal(repository *goGit.Repository) []*plumbing.Reference {
+	return listVersions(repository)
+}
+
+// listVersions enumerates the tags and branches of a repository.
+func listVersions(repository *goGit.Repository) []*plumbing.Reference {
+	var result = make([]*plumbing.Reference, 0)
 
 	tags, err := repository.Tags()
 	if err != nil {
@@ -137,6 +150,20 @@ func GetTagsShortName(repository *goGit.Repository) []string {
 	return result
 }
 
+// TagCommitHash returns the commit hash a tag reference points at, peeling
+// annotated tags to the commit they tag. Lightweight tags already point at
+// the commit, so their hash is returned as is.
+func TagCommitHash(repository *goGit.Repository, tag *plumbing.Reference) (plumbing.Hash, error) {
+	if tagObject, err := repository.TagObject(tag.Hash()); err == nil {
+		commit, err := tagObject.Commit()
+		if err != nil {
+			return plumbing.ZeroHash, err
+		}
+		return commit.Hash, nil
+	}
+	return tag.Hash(), nil
+}
+
 // GetByTag returns the reference matching the given short tag name.
 func GetByTag(repository *goGit.Repository, shortName string) *plumbing.Reference {
 	tags, _ := repository.Tags()
@@ -161,6 +188,23 @@ func GetRepository(dep domain.Dependency) *goGit.Repository {
 	repository, err := goGit.Open(cache, dir)
 	if err != nil {
 		msg.Err("❌ Error on open repository %s: %s", dep.Repository, err)
+	}
+
+	return repository
+}
+
+// TryGetRepository is GetRepository without the error message: a nil return
+// simply means the dependency is not installed (yet), which the caller's
+// fast path treats as "not up to date" and falls back to the normal flow.
+func TryGetRepository(dep domain.Dependency) *goGit.Repository {
+	cache := makeStorageCacheWithoutEnsure(dep)
+	// ModuleDir, like GetRepository above, resolves the layout-aware
+	// folder name (issue #315): a flat modules/<lib> folder, falling
+	// back to the encoded name.
+	dir := osfs.New(paths.ModuleDir(env.GetModulesDir(), dep))
+	repository, err := goGit.Open(cache, dir)
+	if err != nil {
+		return nil
 	}
 
 	return repository
