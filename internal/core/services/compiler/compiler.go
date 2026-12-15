@@ -13,6 +13,7 @@ import (
 	"github.com/hashload/boss/pkg/pkgmanager"
 
 	"github.com/hashload/boss/internal/core/domain"
+	"github.com/hashload/boss/internal/core/services/paths"
 	"github.com/hashload/boss/internal/core/services/tracker"
 	"github.com/hashload/boss/pkg/consts"
 	"github.com/hashload/boss/pkg/env"
@@ -47,7 +48,7 @@ func saveLoadOrder(queue *domain.NodeQueue) error {
 	var projects strings.Builder
 	for !queue.IsEmpty() {
 		node := queue.Dequeue()
-		dependencyPath := filepath.Join(env.GetModulesDir(), node.Dep.Name(), consts.FilePackage)
+		dependencyPath := filepath.Join(paths.ModuleDir(env.GetModulesDir(), node.Dep), consts.FilePackage)
 		if dependencyPackage, err := pkgmanager.LoadPackageOther(dependencyPath); err == nil {
 			for _, value := range dependencyPackage.Projects {
 				projects.WriteString(strings.TrimSuffix(filepath.Base(value), filepath.Ext(value)))
@@ -142,7 +143,7 @@ func processPackageNode(
 	selectedCompiler *compilerselector.SelectedCompiler,
 	artifactMgr *DefaultArtifactManager,
 ) {
-	dependencyPath := filepath.Join(env.GetModulesDir(), node.Dep.Name())
+	dependencyPath := paths.ModuleDir(env.GetModulesDir(), node.Dep)
 	dependency := pkg.Lock.GetInstalled(node.Dep)
 
 	reportBuildStart(trackerPtr, node.Dep.Name())
@@ -188,7 +189,7 @@ func buildProjectsForDependency(
 ) bool {
 	hasFailed := false
 	for _, dproj := range projects {
-		dprojPath, _ := filepath.Abs(filepath.Join(env.GetModulesDir(), dep.Name(), dproj))
+		dprojPath, _ := filepath.Abs(filepath.Join(paths.ModuleDir(env.GetModulesDir(), dep), dproj))
 
 		if trackerPtr.IsEnabled() {
 			trackerPtr.SetBuilding(dep.Name(), filepath.Base(dproj))
