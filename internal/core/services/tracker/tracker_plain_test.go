@@ -8,6 +8,33 @@ import (
 	"time"
 )
 
+// TestShouldUsePlain_ForcesPlainModeOnWindows verifies the Windows
+// workaround: pterm's area printer corrupts the output on Windows
+// consoles (wrapped lines are never cleared, so stale copies of the
+// list accumulate), so the tracker always uses plain mode there, even
+// on a terminal. On other systems plain mode still depends on TTY
+// detection.
+func TestShouldUsePlain_ForcesPlainModeOnWindows(t *testing.T) {
+	cases := []struct {
+		goos     string
+		terminal bool
+		want     bool
+	}{
+		{"windows", true, true},
+		{"windows", false, true},
+		{"linux", true, false},
+		{"linux", false, true},
+		{"darwin", true, false},
+		{"darwin", false, true},
+	}
+	for _, tc := range cases {
+		if got := shouldUsePlain(tc.goos, tc.terminal); got != tc.want {
+			t.Errorf("shouldUsePlain(%q, %v) = %v, want %v",
+				tc.goos, tc.terminal, got, tc.want)
+		}
+	}
+}
+
 // TestBaseTracker_NonTTY_PrintsOneFinalLinePerItem verifies the plain
 // fallback: with no TTY, live rewrites are suppressed and Stop prints
 // exactly one plain line per item with its final status.
