@@ -3,6 +3,7 @@
 ![Boss][bossLogo]
 
 [![Go Report Card][goReportBadge]][goReportLink]
+[![codecov][codecovBadge]][codecovLink]
 [![GitHub release (latest by date)][latestReleaseBadge]](https://github.com/HashLoad/boss/releases/latest)
 [![SBOM Badge][sbomBadge]](https://www.pubpascal.dev)
 [![GitHub Release Date][releaseDateBadge]](https://github.com/HashLoad/boss/releases)
@@ -572,7 +573,7 @@ boss init -q
 [githubLicenseBadge]: https://img.shields.io/github/license/hashload/boss
 [githubIssuesBadge]: https://img.shields.io/github/issues/hashload/boss
 [githubPullRequestsBadge]: https://img.shields.io/github/issues-pr/hashload/boss
-[deepwikiBadge]: https://deepwiki.com/badge.svg
+[deepWikiBadge]: https://img.shields.io/badge/Ask%20DeepWiki-DeepWiki-blue
 [telegramBadge]: https://img.shields.io/badge/telegram-join%20channel-7289DA?style=flat-square
 [telegramLink]: https://t.me/hashload
 [repoStarsBadge]: https://img.shields.io/github/stars/hashload/boss?style=social
