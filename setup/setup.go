@@ -101,11 +101,16 @@ func installModules(modules []string) {
 	env.GlobalConfiguration().LastInternalUpdate = time.Now()
 	env.GlobalConfiguration().SaveConfiguration()
 
-	installer.GlobalInstall(env.GlobalConfiguration(), installer.InstallOptions{
-		Args:          modules,
-		LockedVersion: false,
-		NoSave:        false,
-	}, pkg)
+	if !internalModulesReinstalled {
+		// The startup install of internal modules runs quietly: it is
+		// housekeeping for every command, not something the user asked for.
+		installer.GlobalInstall(env.GlobalConfiguration(), installer.InstallOptions{
+			Args:          modules,
+			LockedVersion: false,
+			NoSave:        false,
+			Quiet:         true,
+		}, pkg)
+	}
 	moveBptIdentifier()
 }
 
