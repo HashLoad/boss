@@ -127,11 +127,41 @@ func TestShouldSkipDependency_ExplicitlyRequestedVersionWins(t *testing.T) {
 	}{
 		// Issue #82: asking for an older version than the installed one must
 		// reinstall instead of silently keeping the installed (latest) one.
-		{name: "explicit downgrade is not skipped", requestedVer: "1.0.0", installedVer: "2.0.0", explicit: true, wantSkip: false},
-		{name: "non-requested newer installed is skipped", requestedVer: "1.0.0", installedVer: "2.0.0", explicit: false, wantSkip: true},
-		{name: "explicit same version is skipped", requestedVer: "2.0.0", installedVer: "2.0.0", explicit: true, wantSkip: true},
-		{name: "explicit upgrade is not skipped", requestedVer: "2.0.0", installedVer: "1.0.0", explicit: true, wantSkip: false},
-		{name: "non-requested upgrade is not skipped", requestedVer: "2.0.0", installedVer: "1.0.0", explicit: false, wantSkip: false},
+		{
+			name:         "explicit downgrade is not skipped",
+			requestedVer: "1.0.0",
+			installedVer: "2.0.0",
+			explicit:     true,
+			wantSkip:     false,
+		},
+		{
+			name:         "non-requested newer installed is skipped",
+			requestedVer: "1.0.0",
+			installedVer: "2.0.0",
+			explicit:     false,
+			wantSkip:     true,
+		},
+		{
+			name:         "explicit same version is skipped",
+			requestedVer: "2.0.0",
+			installedVer: "2.0.0",
+			explicit:     true,
+			wantSkip:     true,
+		},
+		{
+			name:         "explicit upgrade is not skipped",
+			requestedVer: "2.0.0",
+			installedVer: "1.0.0",
+			explicit:     true,
+			wantSkip:     false,
+		},
+		{
+			name:         "non-requested upgrade is not skipped",
+			requestedVer: "2.0.0",
+			installedVer: "1.0.0",
+			explicit:     false,
+			wantSkip:     false,
+		},
 	}
 
 	for _, tt := range tests {
@@ -170,14 +200,14 @@ func newTestRepoWithTags(t *testing.T, tags ...string) *goGit.Repository {
 	if err != nil {
 		t.Fatalf("Failed to create file: %v", err)
 	}
-	if _, err := file.Write([]byte("test")); err != nil {
-		t.Fatalf("Failed to write file: %v", err)
+	if _, writeErr := file.Write([]byte("test")); writeErr != nil {
+		t.Fatalf("Failed to write file: %v", writeErr)
 	}
-	if err := file.Close(); err != nil {
-		t.Fatalf("Failed to close file: %v", err)
+	if closeErr := file.Close(); closeErr != nil {
+		t.Fatalf("Failed to close file: %v", closeErr)
 	}
-	if _, err := wt.Add("README.md"); err != nil {
-		t.Fatalf("Failed to add file: %v", err)
+	if _, addErr := wt.Add("README.md"); addErr != nil {
+		t.Fatalf("Failed to add file: %v", addErr)
 	}
 
 	commit, err := wt.Commit("initial commit", &goGit.CommitOptions{
