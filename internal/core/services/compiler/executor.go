@@ -40,7 +40,7 @@ func getCompilerParameters(rootPath string, dep *domain.Dependency, platform str
 		"/P:platform=" + platform + " "
 }
 
-func buildSearchPath(dep *domain.Dependency) string {
+func buildSearchPath(dep *domain.Dependency, platform string) string {
 	var searchPath strings.Builder
 
 	if dep != nil {
@@ -50,9 +50,17 @@ func buildSearchPath(dep *domain.Dependency) string {
 		if err == nil {
 			searchPath.WriteString(";")
 			searchPath.WriteString(filepath.Join(env.GetModulesDir(), dep.Name(), packageData.MainSrc))
+			// Per-platform sources (boss.json "setup"): only the directories
+			// declared for the platform being built, so .dcu files with the
+			// same name for different platforms never leak into each other's
+			// build.
+			for _, setupDir := range packageData.SetupDirsForPlatform(platform) {
+				searchPath.WriteString(";")
+				searchPath.WriteString(filepath.Join(env.GetModulesDir(), dep.Name(), setupDir))
+			}
 			for _, lib := range packageData.GetParsedDependencies() {
 				searchPath.WriteString(";")
-				searchPath.WriteString(buildSearchPath(&lib))
+				searchPath.WriteString(buildSearchPath(&lib, platform))
 			}
 		}
 	}
@@ -163,7 +171,7 @@ func compile(dprojPath string, dep *domain.Dependency, rootLock domain.PackageLo
 	fmt.Fprintf(&cfgContent, "-I\"%s\"\n-U\"%s\"\n", dcuPath, dcuPath)
 	fmt.Fprintf(&cfgContent, "-I\"%s\"\n-U\"%s\"\n", dcpPath, dcpPath)
 
-	if searchPathsStr := buildSearchPath(dep); searchPathsStr != "" {
+	if searchPathsStr := buildSearchPath(dep, platform); searchPathsStr != "" {
 		paths := strings.Split(searchPathsStr, ";")
 		for _, p := range paths {
 			p = strings.TrimSpace(p)
