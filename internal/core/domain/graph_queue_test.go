@@ -44,10 +44,10 @@ func TestGraphItem_Queue_LeafFirst(t *testing.T) {
 }
 
 func TestGraphItem_Queue_FiltersUnchanged(t *testing.T) {
-	// NOTE: each Queue call below uses a fresh graph. Queue removes nodes
-	// with slices.Delete on the slice header that aliases g.nodes, so the
-	// graph's own node list is corrupted after a call and a second Queue
-	// on the same graph can panic (see the sweep report).
+	// NOTE: Queue works on a copy of the graph's node list (see
+	// TestGraphItem_Queue_TwiceDoesNotCorruptGraph), so the same graph
+	// can be queued repeatedly; the fresh graphs below are just for
+	// readability of the two cases.
 	pkg := domain.NewPackage()
 	pkg.Lock.Installed = map[string]domain.LockedDependency{}
 
@@ -93,6 +93,43 @@ func TestGraphItem_Queue_ExpandsToConsumer(t *testing.T) {
 	// The expansion marks the consumer as changed in the lock.
 	if installed := pkg.Lock.GetInstalled(a.Dep); !installed.Changed {
 		t.Fatal("expansion should mark the consumer as Changed in the lock")
+	}
+}
+
+func TestGraphItem_Queue_TwiceDoesNotCorruptGraph(t *testing.T) {
+	// Regression test for #337: Queue used to remove nodes from the slice
+	// header aliasing g.nodes (slices.Delete), corrupting the graph so a
+	// second Queue call on the same graph panicked on a nil entry.
+	g, a, _ := coverageTestGraph()
+
+	pkg := domain.NewPackage()
+	pkg.Lock.Installed = map[string]domain.LockedDependency{}
+
+	// Full queue twice: both calls must return the same nodes, in order.
+	for i := range 2 {
+		queue := g.Queue(pkg, true)
+		if queue.Size() != 2 {
+			t.Fatalf("Queue() call %d size = %d, want 2", i+1, queue.Size())
+		}
+		if got := queue.Dequeue().Dep.Name(); got != "github_com_hashload_other" {
+			t.Fatalf("Queue() call %d first dequeued = %q, want github_com_hashload_other", i+1, got)
+		}
+		if got := queue.Dequeue().Dep.Name(); got != "github_com_hashload_horse" {
+			t.Fatalf("Queue() call %d second dequeued = %q, want github_com_hashload_horse", i+1, got)
+		}
+	}
+
+	// Incremental queue twice: the filtering loop also removed nodes from
+	// the shared slice, so the second call must still work.
+	pkg.Lock.SetInstalled(a.Dep, domain.LockedDependency{Changed: true})
+	for i := range 2 {
+		queue := g.Queue(pkg, false)
+		if queue.Size() != 1 {
+			t.Fatalf("Queue(allDeps=false) call %d size = %d, want 1", i+1, queue.Size())
+		}
+		if got := queue.Dequeue().Dep.Name(); got != "github_com_hashload_horse" {
+			t.Fatalf("Queue(allDeps=false) call %d queued node = %q, want github_com_hashload_horse", i+1, got)
+		}
 	}
 }
 

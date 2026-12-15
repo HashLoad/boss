@@ -134,7 +134,7 @@ func (g *GraphItem) Queue(pkg *Package, allDeps bool) *NodeQueue {
 	g.lock()
 	queue := NodeQueue{}
 	queue.New()
-	nodes := g.nodes
+	nodes := slices.Clone(g.nodes)
 	for key := 0; key < len(nodes); key++ {
 		if !pkg.Lock.GetInstalled(nodes[key].Dep).Changed && !allDeps {
 			nodes = removeNode(nodes, key)
