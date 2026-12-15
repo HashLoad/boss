@@ -20,7 +20,28 @@ var (
 	reProjectFile = regexp.MustCompile(`.*` + regexp.QuoteMeta(consts.FileExtensionDproj) + `|.*` + regexp.QuoteMeta(consts.FileExtensionLpi) + `|.*` + regexp.QuoteMeta(consts.FileExtensionLpk) + `$`)
 	//nolint:lll // Regex pattern readability is important
 	reLazarusFile = regexp.MustCompile(`.*` + regexp.QuoteMeta(consts.FileExtensionLpi) + `|.*` + regexp.QuoteMeta(consts.FileExtensionLpk) + `$`)
+	// reBasePlatform matches the per-platform PropertyGroup condition of a
+	// .dproj file, e.g. "'$(Base_Win64)'!=''".
+	reBasePlatform = regexp.MustCompile(`\$\(Base_([A-Za-z0-9]+)\)`)
+	// rePlatformCondition matches the alternate per-platform condition form,
+	// e.g. "'$(Platform)'=='Win64'".
+	rePlatformCondition = regexp.MustCompile(`'\$\(Platform\)'=='([A-Za-z0-9]+)'`)
 )
+
+// platformFromCondition extracts the target platform from a .dproj
+// PropertyGroup Condition, e.g. "'$(Base_Win64)'!=”" or
+// "'$(Platform)'=='Win64'". It returns "" when the condition is not
+// platform-specific (for example the shared "'$(Base)'!=”" group).
+func platformFromCondition(condition string) string {
+	for _, re := range []*regexp.Regexp{reBasePlatform, rePlatformCondition} {
+		if m := re.FindStringSubmatch(condition); m != nil {
+			if platform := consts.Platform(m[1]); platform.IsValid() {
+				return platform.String()
+			}
+		}
+	}
+	return ""
+}
 
 // updateDprojLibraryPath updates the library path in the project file.
 func updateDprojLibraryPath(pkg *domain.Package) {
@@ -157,12 +178,21 @@ func updateLibraryPathProject(dprojName string) {
 	childrens := root.FindElements(consts.XMLTagNameProperty)
 	for _, children := range childrens {
 		attribute := children.SelectAttr(consts.XMLTagNamePropertyAttribute)
-		if attribute != nil && attribute.Value == consts.XMLTagNamePropertyAttributeValue {
-			child := children.SelectElement(consts.XMLTagNameLibraryPath)
+		if attribute == nil {
+			continue
+		}
+		child := children.SelectElement(consts.XMLTagNameLibraryPath)
+		if attribute.Value == consts.XMLTagNamePropertyAttributeValue {
 			if child == nil {
 				child = createTagLibraryPath(children)
 			}
 			processCurrentPath(child, dprojRootPath(dprojName))
+			continue
+		}
+		// Per-platform group (e.g. Condition="'$(Base_Win64)'!=''"): register
+		// only the setup directories declared for that platform.
+		if platform := platformFromCondition(attribute.Value); platform != "" {
+			processPlatformPath(children, child, platform, dprojRootPath(dprojName))
 		}
 	}
 
@@ -241,4 +271,26 @@ func processCurrentPath(node *etree.Element, rootPath string) {
 	currentPaths = GetNewPaths(currentPaths, false, rootPath)
 
 	node.SetText(strings.Join(currentPaths, ";"))
+}
+
+// processPlatformPath adds to a per-platform PropertyGroup the setup
+// directories declared for that platform, leaving the group untouched when
+// no installed dependency declares one. The DCC_UnitSearchPath element is
+// only created when there is actually a directory to register.
+func processPlatformPath(group *etree.Element, node *etree.Element, platform string, rootPath string) {
+	current := ""
+	if node != nil {
+		current = node.Text()
+	}
+
+	newPaths := GetNewPlatformPaths(strings.Split(current, ";"), false, rootPath, platform)
+	newText := strings.Join(newPaths, ";")
+	if newText == current {
+		return
+	}
+
+	if node == nil {
+		node = createTagLibraryPath(group)
+	}
+	node.SetText(newText)
 }
