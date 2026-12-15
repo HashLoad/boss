@@ -3,6 +3,7 @@ package domain_test
 import (
 	"testing"
 
+	"github.com/Masterminds/semver/v3"
 	"github.com/hashload/boss/internal/core/domain"
 )
 
@@ -135,6 +136,90 @@ func TestConvertNpmConstraint(t *testing.T) {
 			result := domain.ConvertNpmConstraint(tt.input)
 			if result != tt.expected {
 				t.Errorf("ConvertNpmConstraint() = %v, want %v", result, tt.expected)
+			}
+		})
+	}
+}
+
+func TestNormalizeFourPartVersion(t *testing.T) {
+	tests := []struct {
+		name     string
+		version  string
+		expected string
+	}{
+		{"four-part version", "0.1.0.1", "0.1.0"},
+		{"four-part with v prefix", "v0.1.0.1", "v0.1.0"},
+		{"four-part with V prefix", "V1.2.3.4", "V1.2.3"},
+		{"four-part with prerelease", "0.1.0.1-alpha", "0.1.0-alpha"},
+		{"three-part unchanged", "0.1.0", "0.1.0"},
+		{"two-part unchanged", "0.1", "0.1"},
+		{"branch unchanged", "main", "main"},
+		{"range with four-part versions", ">=0.1.0.1 <0.2.0.0", ">=0.1.0 <0.2.0"},
+		{"caret with four-part version", "^0.1.0.1", "^0.1.0"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			result := domain.NormalizeFourPartVersion(tt.version)
+			if result != tt.expected {
+				t.Errorf("NormalizeFourPartVersion() = %v, want %v", result, tt.expected)
+			}
+		})
+	}
+}
+
+func TestFourPartBuildNumber(t *testing.T) {
+	tests := []struct {
+		name     string
+		version  string
+		expected int
+	}{
+		{"four-part version", "0.1.0.1", 1},
+		{"four-part with v prefix", "v0.1.0.12", 12},
+		{"three-part version", "0.1.0", 0},
+		{"two-part version", "0.1", 0},
+		{"branch", "main", 0},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			result := domain.FourPartBuildNumber(tt.version)
+			if result != tt.expected {
+				t.Errorf("FourPartBuildNumber() = %v, want %v", result, tt.expected)
+			}
+		})
+	}
+}
+
+func TestParseConstraint_FourPartVersion(t *testing.T) {
+	tests := []struct {
+		name       string
+		constraint string
+		version    string
+		shouldPass bool
+	}{
+		{"exact four-part pin matches its base", "0.1.0.1", "0.1.0", true},
+		{"exact four-part pin rejects other patch", "0.1.0.1", "0.1.1", false},
+		{"caret four-part allows patch", "^0.1.0.1", "0.1.5", true},
+		{"caret four-part blocks minor", "^0.1.0.1", "0.2.0", false},
+		{"range with four-part bounds", ">=0.1.0.1 <0.2.0.0", "0.1.0", true},
+		{"range with four-part bounds fails high", ">=0.1.0.1 <0.2.0.0", "0.2.0", false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			constraint, err := domain.ParseConstraint(tt.constraint)
+			if err != nil {
+				t.Fatalf("ParseConstraint() failed: %v", err)
+			}
+
+			version, err := semver.NewVersion(domain.NormalizeFourPartVersion(tt.version))
+			if err != nil {
+				t.Fatalf("NewVersion() failed: %v", err)
+			}
+
+			if got := constraint.Check(version); got != tt.shouldPass {
+				t.Errorf("constraint %q Check(%q) = %v, want %v", tt.constraint, tt.version, got, tt.shouldPass)
 			}
 		})
 	}

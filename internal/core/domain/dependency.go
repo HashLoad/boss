@@ -165,12 +165,12 @@ func RepositoryName(repo string) string {
 
 // NeedsVersionUpdate checks if a version update is needed based on semver comparison.
 func NeedsVersionUpdate(currentVersion, newVersion string) bool {
-	parsedNew, err := semver.NewVersion(newVersion)
+	parsedNew, err := semver.NewVersion(NormalizeFourPartVersion(newVersion))
 	if err != nil {
 		return newVersion != currentVersion
 	}
 
-	parsedCurrent, err := semver.NewVersion(currentVersion)
+	parsedCurrent, err := semver.NewVersion(NormalizeFourPartVersion(currentVersion))
 	if err != nil {
 		return newVersion != currentVersion
 	}
