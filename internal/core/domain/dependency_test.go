@@ -72,6 +72,70 @@ func TestDependency_Name(t *testing.T) {
 	}
 }
 
+func TestDependency_ShortName(t *testing.T) {
+	tests := []struct {
+		name       string
+		repository string
+		expected   string
+	}{
+		{
+			name:       "github repository",
+			repository: "github.com/hashload/boss",
+			expected:   "boss",
+		},
+		{
+			name:       "gitlab repository",
+			repository: "gitlab.com/user/project",
+			expected:   "project",
+		},
+		{
+			name:       "nested path repository",
+			repository: "github.com/org/group/subgroup/repo",
+			expected:   "repo",
+		},
+		{
+			name:       "repository with trailing slash",
+			repository: "github.com/hashload/boss/",
+			expected:   "boss",
+		},
+		{
+			name:       "simple name",
+			repository: "simple-repo",
+			expected:   "simple-repo",
+		},
+		{
+			name:       "ssh url",
+			repository: "git@github.com:hashload/boss",
+			expected:   "boss",
+		},
+		{
+			name:       "azure devops ssh url",
+			repository: "git@ssh.dev.azure.com:v3/BANCO-BDMG/Delphi/bdmg-delphi-block-ui",
+			expected:   "bdmg-delphi-block-ui",
+		},
+		{
+			name:       "https url with .git suffix",
+			repository: "https://github.com/user/repo.git",
+			expected:   "repo",
+		},
+		{
+			name:       "empty repository",
+			repository: "",
+			expected:   "",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dep := domain.Dependency{Repository: tt.repository}
+			result := dep.ShortName()
+			if result != tt.expected {
+				t.Errorf("ShortName() = %q, want %q", result, tt.expected)
+			}
+		})
+	}
+}
+
 func TestDependency_HashName(t *testing.T) {
 	tests := []struct {
 		name       string

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/hashload/boss/internal/core/domain"
+	"github.com/hashload/boss/internal/core/services/paths"
 	"github.com/hashload/boss/pkg/env"
 	"github.com/hashload/boss/pkg/msg"
 	"github.com/spf13/cobra"
@@ -56,8 +57,7 @@ func contributeCmdRegister(root *cobra.Command) {
 
 			// Resolve local package folder
 			dep := domain.ParseDependency(packageSlug, "")
-			folderName := dep.Name()
-			pkgDir := filepath.Join(env.GetModulesDir(), folderName)
+			pkgDir := paths.ModuleDir(env.GetModulesDir(), dep)
 
 			if _, err := os.Stat(pkgDir); os.IsNotExist(err) {
 				msg.Die("❌ Error: Package directory not found at %s. Ensure the package is installed.", pkgDir)

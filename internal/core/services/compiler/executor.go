@@ -10,6 +10,7 @@ import (
 
 	"github.com/hashload/boss/internal/core/domain"
 	"github.com/hashload/boss/internal/core/services/compilerselector"
+	"github.com/hashload/boss/internal/core/services/paths"
 	"github.com/hashload/boss/pkg/consts"
 	"github.com/hashload/boss/pkg/env"
 	"github.com/hashload/boss/pkg/msg"
@@ -18,21 +19,20 @@ import (
 )
 
 func getCompilerParameters(rootPath string, dep *domain.Dependency, platform string) string {
-	var moduleName = ""
-
+	moduleDir := rootPath
 	if dep != nil {
-		moduleName = dep.Name()
+		moduleDir = paths.ModuleDir(rootPath, *dep)
 	}
 
 	binPath := env.GetGlobalBinPath()
 
 	if !env.GetGlobal() {
-		binPath = filepath.Join(rootPath, moduleName, consts.BinFolder)
+		binPath = filepath.Join(moduleDir, consts.BinFolder)
 	}
 
-	return " /p:DCC_BplOutput=\"" + filepath.Join(rootPath, moduleName, consts.BplFolder) + "\" " +
-		"/p:DCC_DcpOutput=\"" + filepath.Join(rootPath, moduleName, consts.DcpFolder) + "\" " +
-		"/p:DCC_DcuOutput=\"" + filepath.Join(rootPath, moduleName, consts.DcuFolder) + "\" " +
+	return " /p:DCC_BplOutput=\"" + filepath.Join(moduleDir, consts.BplFolder) + "\" " +
+		"/p:DCC_DcpOutput=\"" + filepath.Join(moduleDir, consts.DcpFolder) + "\" " +
+		"/p:DCC_DcuOutput=\"" + filepath.Join(moduleDir, consts.DcuFolder) + "\" " +
 		"/p:DCC_ExeOutput=\"" + binPath + "\" " +
 		"/target:Build " +
 		"/p:config=Debug " +
@@ -44,19 +44,20 @@ func buildSearchPath(dep *domain.Dependency, platform string) string {
 	var searchPath strings.Builder
 
 	if dep != nil {
-		searchPath.WriteString(filepath.Join(env.GetModulesDir(), dep.Name()))
+		moduleDir := paths.ModuleDir(env.GetModulesDir(), *dep)
+		searchPath.WriteString(moduleDir)
 
-		packageData, err := pkgmanager.LoadPackageOther(filepath.Join(env.GetModulesDir(), dep.Name(), consts.FilePackage))
+		packageData, err := pkgmanager.LoadPackageOther(filepath.Join(moduleDir, consts.FilePackage))
 		if err == nil {
 			searchPath.WriteString(";")
-			searchPath.WriteString(filepath.Join(env.GetModulesDir(), dep.Name(), packageData.MainSrc))
+			searchPath.WriteString(filepath.Join(moduleDir, packageData.MainSrc))
 			// Per-platform sources (boss.json "setup"): only the directories
 			// declared for the platform being built, so .dcu files with the
 			// same name for different platforms never leak into each other's
 			// build.
 			for _, setupDir := range packageData.SetupDirsForPlatform(platform) {
 				searchPath.WriteString(";")
-				searchPath.WriteString(filepath.Join(env.GetModulesDir(), dep.Name(), setupDir))
+				searchPath.WriteString(filepath.Join(moduleDir, setupDir))
 			}
 			for _, lib := range packageData.GetParsedDependencies() {
 				searchPath.WriteString(";")
@@ -128,7 +129,7 @@ func compile(dprojPath string, dep *domain.Dependency, rootLock domain.PackageLo
 		msg.Info("  🔨 Building " + filepath.Base(dprojPath))
 	}
 
-	bossPackagePath := filepath.Join(env.GetModulesDir(), dep.Name(), consts.FilePackage)
+	bossPackagePath := filepath.Join(paths.ModuleDir(env.GetModulesDir(), *dep), consts.FilePackage)
 
 	if dependencyPackage, err := pkgmanager.LoadPackageOther(bossPackagePath); err == nil {
 		dcp.InjectDpcsFile(dprojPath, dependencyPackage, rootLock)

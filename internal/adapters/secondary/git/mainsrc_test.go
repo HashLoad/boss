@@ -152,6 +152,38 @@ func TestPruneToMainSrc(t *testing.T) {
 	}
 }
 
+func TestPruneToMainSrc_FlatFolderLayout(t *testing.T) {
+	// Flat folder names (issue #315): pruning must find the module under
+	// its bare name, not only under the encoded name.
+	t.Chdir(t.TempDir())
+
+	dep := testDep()
+	moduleDir := filepath.Join("modules", dep.ShortName())
+	if err := os.MkdirAll(moduleDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	bossJSON := []byte(`{"name":"mypkg","mainsrc":"src"}`)
+	if err := os.WriteFile(filepath.Join(moduleDir, "boss.json"), bossJSON, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range []string{"src/a.pas", "TestApp/b.pas"} {
+		full := filepath.Join(moduleDir, file)
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if got := PruneToMainSrc(testDep()); !got {
+		t.Error("PruneToMainSrc() = false, want true for a flat-layout module")
+	}
+	if got := listTopLevel(t, moduleDir); !reflect.DeepEqual(got, []string{"boss.json", "src"}) {
+		t.Errorf("module contents = %v, want [boss.json src]", got)
+	}
+}
+
 func TestIsCleanIgnoringPrunedFiles(t *testing.T) {
 	setupModule(t, `{"name":"mypkg","mainsrc":"src"}`, nil)
 

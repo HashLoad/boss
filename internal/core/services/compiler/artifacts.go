@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 
 	"github.com/hashload/boss/internal/core/domain"
+	"github.com/hashload/boss/internal/core/services/paths"
 	"github.com/hashload/boss/internal/infra"
 	"github.com/hashload/boss/pkg/consts"
 	"github.com/hashload/boss/pkg/msg"
@@ -20,11 +21,11 @@ func NewArtifactService(fs infra.FileSystem) *ArtifactService {
 }
 
 func (a *ArtifactService) moveArtifacts(dep domain.Dependency, rootPath string) {
-	var moduleName = dep.Name()
-	a.movePath(filepath.Join(rootPath, moduleName, consts.BplFolder), filepath.Join(rootPath, consts.BplFolder))
-	a.movePath(filepath.Join(rootPath, moduleName, consts.DcpFolder), filepath.Join(rootPath, consts.DcpFolder))
-	a.movePath(filepath.Join(rootPath, moduleName, consts.BinFolder), filepath.Join(rootPath, consts.BinFolder))
-	a.movePath(filepath.Join(rootPath, moduleName, consts.DcuFolder), filepath.Join(rootPath, consts.DcuFolder))
+	moduleDir := paths.ModuleDir(rootPath, dep)
+	a.movePath(filepath.Join(moduleDir, consts.BplFolder), filepath.Join(rootPath, consts.BplFolder))
+	a.movePath(filepath.Join(moduleDir, consts.DcpFolder), filepath.Join(rootPath, consts.DcpFolder))
+	a.movePath(filepath.Join(moduleDir, consts.BinFolder), filepath.Join(rootPath, consts.BinFolder))
+	a.movePath(filepath.Join(moduleDir, consts.DcuFolder), filepath.Join(rootPath, consts.DcuFolder))
 }
 
 func (a *ArtifactService) movePath(oldPath string, newPath string) {
@@ -52,13 +53,13 @@ func (a *ArtifactService) movePath(oldPath string, newPath string) {
 
 //nolint:lll // Function signature cannot be easily shortened
 func (a *ArtifactService) ensureArtifacts(lockedDependency *domain.LockedDependency, dep domain.Dependency, rootPath string) {
-	var moduleName = dep.Name()
+	moduleDir := paths.ModuleDir(rootPath, dep)
 	lockedDependency.Artifacts.Clean()
 
-	a.collectArtifacts(&lockedDependency.Artifacts.Bpl, filepath.Join(rootPath, moduleName, consts.BplFolder))
-	a.collectArtifacts(&lockedDependency.Artifacts.Dcu, filepath.Join(rootPath, moduleName, consts.DcuFolder))
-	a.collectArtifacts(&lockedDependency.Artifacts.Bin, filepath.Join(rootPath, moduleName, consts.BinFolder))
-	a.collectArtifacts(&lockedDependency.Artifacts.Dcp, filepath.Join(rootPath, moduleName, consts.DcpFolder))
+	a.collectArtifacts(&lockedDependency.Artifacts.Bpl, filepath.Join(moduleDir, consts.BplFolder))
+	a.collectArtifacts(&lockedDependency.Artifacts.Dcu, filepath.Join(moduleDir, consts.DcuFolder))
+	a.collectArtifacts(&lockedDependency.Artifacts.Bin, filepath.Join(moduleDir, consts.BinFolder))
+	a.collectArtifacts(&lockedDependency.Artifacts.Dcp, filepath.Join(moduleDir, consts.DcpFolder))
 }
 
 func (a *ArtifactService) collectArtifacts(artifactList *[]string, path string) {

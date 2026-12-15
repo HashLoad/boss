@@ -127,6 +127,82 @@ func TestEnsureCleanModulesDir_RemovesOldDependencies(t *testing.T) {
 	}
 }
 
+func TestEnsureCleanModulesDir_KeepsFlatFolderAndRemovesOld(t *testing.T) {
+	// Flat folder names (issue #315): a dependency installed under its
+	// bare name must be kept, while unrelated folders are removed.
+	tempDir := t.TempDir()
+
+	originalGlobal := env.GetGlobal()
+	defer env.SetGlobal(originalGlobal)
+	env.SetGlobal(false)
+
+	t.Chdir(tempDir)
+
+	modulesDir := filepath.Join(tempDir, consts.FolderDependencies)
+	if err := os.MkdirAll(modulesDir, 0755); err != nil {
+		t.Fatalf("Failed to create modules dir: %v", err)
+	}
+
+	dep := domain.ParseDependency("github.com/hashload/horse", "^1.0.0")
+	deps := []domain.Dependency{dep}
+	lock := domain.PackageLock{
+		Installed: map[string]domain.LockedDependency{},
+	}
+
+	flatDepDir := filepath.Join(modulesDir, dep.ShortName())
+	if err := os.MkdirAll(flatDepDir, 0755); err != nil {
+		t.Fatalf("Failed to create flat dependency dir: %v", err)
+	}
+	oldDepDir := filepath.Join(modulesDir, "old-dependency")
+	if err := os.MkdirAll(oldDepDir, 0755); err != nil {
+		t.Fatalf("Failed to create old dependency dir: %v", err)
+	}
+
+	paths.EnsureCleanModulesDir(deps, lock, true)
+
+	if _, err := os.Stat(oldDepDir); !os.IsNotExist(err) {
+		t.Error("EnsureCleanModulesDir() should remove old dependency directories")
+	}
+	if _, err := os.Stat(flatDepDir); os.IsNotExist(err) {
+		t.Error("EnsureCleanModulesDir() should keep the flat dependency directory")
+	}
+}
+
+func TestEnsureCleanModulesDir_KeepsLegacyEncodedFolder(t *testing.T) {
+	// Transition tolerance (issue #315): a dependency still installed
+	// under its legacy encoded folder must not be deleted before the
+	// installer renames it to the flat name.
+	tempDir := t.TempDir()
+
+	originalGlobal := env.GetGlobal()
+	defer env.SetGlobal(originalGlobal)
+	env.SetGlobal(false)
+
+	t.Chdir(tempDir)
+
+	modulesDir := filepath.Join(tempDir, consts.FolderDependencies)
+	if err := os.MkdirAll(modulesDir, 0755); err != nil {
+		t.Fatalf("Failed to create modules dir: %v", err)
+	}
+
+	dep := domain.ParseDependency("github.com/hashload/horse", "^1.0.0")
+	deps := []domain.Dependency{dep}
+	lock := domain.PackageLock{
+		Installed: map[string]domain.LockedDependency{},
+	}
+
+	encodedDepDir := filepath.Join(modulesDir, dep.Name())
+	if err := os.MkdirAll(encodedDepDir, 0755); err != nil {
+		t.Fatalf("Failed to create encoded dependency dir: %v", err)
+	}
+
+	paths.EnsureCleanModulesDir(deps, lock, true)
+
+	if _, err := os.Stat(encodedDepDir); os.IsNotExist(err) {
+		t.Error("EnsureCleanModulesDir() should keep the legacy encoded dependency directory")
+	}
+}
+
 func TestEnsureCleanModulesDir_KeepOldDependenciesOnSelective(t *testing.T) {
 	// Create a temp directory for workspace
 	tempDir := t.TempDir()
