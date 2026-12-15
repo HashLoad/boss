@@ -81,7 +81,7 @@ func EnsureCacheDir(config env.ConfigProvider, dep domain.Dependency) {
 }
 
 func createPath(path string) {
-	if err := os.MkdirAll(path, os.ModeDir|0755); err != nil {
+	if err := os.MkdirAll(path, os.ModeDir|0750); err != nil {
 		msg.Die("❌ Failed to create path %s: %v", path, err)
 	}
 }
