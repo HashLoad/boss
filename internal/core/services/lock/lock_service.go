@@ -7,6 +7,7 @@ import (
 
 	"github.com/hashload/boss/internal/core/domain"
 	"github.com/hashload/boss/internal/core/ports"
+	"github.com/hashload/boss/internal/core/services/paths"
 	"github.com/hashload/boss/internal/infra"
 	"github.com/hashload/boss/pkg/consts"
 	"github.com/hashload/boss/utils"
@@ -44,7 +45,7 @@ func (s *LockService) NeedUpdate(lock *domain.PackageLock, dep domain.Dependency
 	}
 
 	// Check if dependency directory exists
-	depDir := filepath.Join(modulesDir, dep.Name())
+	depDir := paths.ModuleDir(modulesDir, dep)
 	if !s.fs.Exists(depDir) {
 		return true
 	}
@@ -70,7 +71,7 @@ func (s *LockService) NeedUpdate(lock *domain.PackageLock, dep domain.Dependency
 
 // AddDependency adds a dependency to the lock with computed hash.
 func (s *LockService) AddDependency(lock *domain.PackageLock, dep domain.Dependency, version, modulesDir string) {
-	depDir := filepath.Join(modulesDir, dep.Name())
+	depDir := paths.ModuleDir(modulesDir, dep)
 	hash := utils.HashDir(depDir)
 
 	key := dep.GetKey()
