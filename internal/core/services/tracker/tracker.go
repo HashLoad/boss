@@ -419,13 +419,13 @@ func (bt *BaseTracker[S]) formatStatusPlain(progress *ItemProgress[S]) string {
 	statusText := stripANSI(formatter.StatusText)
 
 	if progress.Message != "" {
-		return fmt.Sprintf("%s %-*s%s %s",
+		return fmt.Sprintf("%s %-*s %s %s",
 			icon,
 			NamePadding, progress.Name,
 			statusText,
 			progress.Message)
 	}
-	return fmt.Sprintf("%s %-*s%s", icon, NamePadding, progress.Name, statusText)
+	return fmt.Sprintf("%s %-*s %s", icon, NamePadding, progress.Name, statusText)
 }
 
 // stripANSI removes ANSI escape sequences from s.
@@ -446,13 +446,13 @@ func (bt *BaseTracker[S]) formatStatus(progress *ItemProgress[S]) string {
 	name := pterm.Bold.Sprint(progress.Name)
 
 	if progress.Message != "" {
-		return fmt.Sprintf("%s %-*s%s %s",
+		return fmt.Sprintf("%s %-*s %s %s",
 			formatter.Icon,
 			NamePadding, name,
 			formatter.StatusText,
 			pterm.Gray(progress.Message))
 	}
-	return fmt.Sprintf("%s %-*s%s", formatter.Icon, NamePadding, name, formatter.StatusText)
+	return fmt.Sprintf("%s %-*s %s", formatter.Icon, NamePadding, name, formatter.StatusText)
 }
 
 // GetStatus returns the current status of an item.

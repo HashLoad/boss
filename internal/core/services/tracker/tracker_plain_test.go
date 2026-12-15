@@ -187,3 +187,37 @@ func TestBaseTracker_Snapshot_ReturnsCurrentStateInOrder(t *testing.T) {
 		t.Errorf("unexpected second snapshot item: %+v", snapshot[1])
 	}
 }
+
+// TestFormatStatus_LongNameKeepsSpaceBeforeStatus verifies that names
+// longer than NamePadding (30) still get at least one space before the
+// status text. Go's %-30s pads short names but never truncates long ones
+// and adds no separator, so without an explicit space the status glued
+// to the name ("github_com_hashload_bpl-identifierInstalled").
+func TestFormatStatus_LongNameKeepsSpaceBeforeStatus(t *testing.T) {
+	longName := "github_com_hashload_bpl-identifier" // 34 chars > NamePadding (30)
+	progress := &ItemProgress[TestStatus]{Name: longName, Status: StatusDone}
+
+	mkTracker := func() *BaseTracker[TestStatus] {
+		return New([]string{longName}, Config[TestStatus]{
+			DefaultStatus: StatusPending,
+			StatusConfig:  testStatusConfig,
+		})
+	}
+
+	plain := mkTracker().formatStatusPlain(progress)
+	if !strings.Contains(plain, longName+" Done") {
+		t.Errorf("formatStatusPlain() = %q, want a space between the name and the status", plain)
+	}
+
+	tty := stripANSI(mkTracker().formatStatus(progress))
+	if !strings.Contains(tty, longName+" Done") {
+		t.Errorf("formatStatus() = %q, want a space between the name and the status", tty)
+	}
+
+	// With a message the status must be separated too ("Skipped no projects").
+	progress.Message = "no projects"
+	plain = mkTracker().formatStatusPlain(progress)
+	if !strings.Contains(plain, longName+" Done no projects") {
+		t.Errorf("formatStatusPlain() with message = %q, want a space between the name and the status", plain)
+	}
+}
