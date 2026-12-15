@@ -129,57 +129,6 @@ func TestParseDependency_Alias(t *testing.T) {
 	}
 }
 
-func TestParseDependency_Alias(t *testing.T) {
-	config := env.GlobalConfiguration()
-	previous := config.Aliases
-	config.Aliases = map[string]string{
-		"ormbr": "https://gabrielbaltazar@bitbucket.org/isaquepinheiro/ormbr.git",
-		"horse": "github.com/myorg/horse-fork",
-	}
-	t.Cleanup(func() { config.Aliases = previous })
-
-	tests := []struct {
-		name     string
-		input    string
-		expected string
-	}{
-		{
-			name:     "alias resolves to registered url",
-			input:    "ormbr",
-			expected: "https://gabrielbaltazar@bitbucket.org/isaquepinheiro/ormbr.git",
-		},
-		{
-			name:     "alias with version suffix keeps the suffix",
-			input:    "ormbr@1.2.3",
-			expected: "https://gabrielbaltazar@bitbucket.org/isaquepinheiro/ormbr.git@1.2.3",
-		},
-		{
-			name:     "alias wins over the hashload fallback",
-			input:    "horse",
-			expected: "github.com/myorg/horse-fork",
-		},
-		{
-			name:     "unknown bare name still falls back to hashload",
-			input:    "boss-ide",
-			expected: "github.com/hashload/boss-ide",
-		},
-		{
-			name:     "full url is not treated as an alias",
-			input:    "https://github.com/hashload/horse",
-			expected: "https://github.com/hashload/horse",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result := installer.ParseDependency(tt.input)
-			if result != tt.expected {
-				t.Errorf("ParseDependency(%q) = %q, want %q", tt.input, result, tt.expected)
-			}
-		})
-	}
-}
-
 func TestEnsureDependency(t *testing.T) {
 	tests := []struct {
 		name         string
