@@ -12,6 +12,7 @@ import (
 	"github.com/hashload/boss/internal/core/domain"
 	"github.com/hashload/boss/internal/core/services/cache"
 	"github.com/hashload/boss/internal/core/services/installer"
+	"github.com/hashload/boss/internal/core/services/paths"
 	"github.com/hashload/boss/pkg/consts"
 	"github.com/hashload/boss/pkg/env"
 	"github.com/hashload/boss/pkg/msg"
@@ -106,7 +107,8 @@ func printDeps(dep *domain.Dependency,
 		}
 		newVisited[name] = true
 
-		pkgModule, err := pkgmanager.LoadPackageOther(filepath.Join(env.GetModulesDir(), name, consts.FilePackage))
+		moduleDir := paths.ModuleDir(env.GetModulesDir(), dep)
+		pkgModule, err := pkgmanager.LoadPackageOther(filepath.Join(moduleDir, consts.FilePackage))
 		if err != nil {
 			printSingleDependency(&dep, lock, localTree, showVersion)
 		} else {
