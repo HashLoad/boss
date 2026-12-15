@@ -36,6 +36,19 @@ func (s *LockService) Save(lock *domain.PackageLock, packageDir string) error {
 	return s.repo.Save(lock, lockPath)
 }
 
+// ArtifactsExist reports whether all artifacts recorded in the lock for the
+// dependency exist on disk. It is the cheap half of NeedUpdate: the
+// worktree-content hash is the expensive part, and callers that already
+// proved the checkout is intact (clean status at the locked ref) use this to
+// keep the remaining check without re-hashing the whole module.
+func (s *LockService) ArtifactsExist(lock *domain.PackageLock, dep domain.Dependency, modulesDir string) bool {
+	locked, ok := lock.Installed[dep.GetKey()]
+	if !ok {
+		return false
+	}
+	return s.checkArtifacts(locked, modulesDir)
+}
+
 // NeedUpdate checks if a dependency needs to be updated.
 func (s *LockService) NeedUpdate(lock *domain.PackageLock, dep domain.Dependency, version, modulesDir string) bool {
 	key := dep.GetKey()
