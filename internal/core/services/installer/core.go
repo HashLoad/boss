@@ -706,6 +706,17 @@ func (ic *installContext) checkIfUpToDate(
 	}
 
 	currentRef := head.Name()
+	// A tag checkout leaves HEAD detached, so head.Name() is "HEAD" and can
+	// never equal the tag ref (issue #352). When HEAD is detached at the
+	// commit the target tag points at, treat the tag as the current ref so
+	// the comparisons below work the same as when HEAD points at the tag.
+	if currentRef == plumbing.HEAD && referenceName.IsTag() {
+		if target, err := repository.Reference(referenceName, true); err == nil {
+			if targetHash, err := git.TagCommitHash(repository, target); err == nil && targetHash == head.Hash() {
+				currentRef = referenceName
+			}
+		}
+	}
 	locked := ic.rootLocked.GetInstalled(dep)
 
 	// Fast path for tag checkouts: when the resolved reference is a tag, the
