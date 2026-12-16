@@ -35,7 +35,7 @@ func removeCache(ignoreLastUpdate bool, cacheService *cache.CacheService) filepa
 
 		var extension = filepath.Ext(info.Name())
 		base := filepath.Base(info.Name())
-		var name = strings.TrimRight(base, extension)
+		var name = strings.TrimSuffix(base, extension)
 		repoInfo, err := cacheService.LoadRepositoryData(name)
 		if err != nil {
 			msg.Warn("⚠️ Fail to parse repo info in GC: ", err)
