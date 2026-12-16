@@ -52,7 +52,9 @@ type ItemProgress[S comparable] struct {
 // When stdout is not a terminal (pipe, file, CI log), the area printer is
 // not started: every rewrite would otherwise become new lines in the log.
 // Instead the tracker only records state and Stop prints one plain line per
-// item with its final result.
+// item with its final result — unless Config.IsFinal is set, in which case
+// each item's final line is printed as soon as it reaches a final status,
+// so plain-mode output still shows progress while the work runs.
 type BaseTracker[S comparable] struct {
 	items         map[string]*ItemProgress[S]
 	area          *pterm.AreaPrinter
@@ -67,6 +69,8 @@ type BaseTracker[S comparable] struct {
 	out               io.Writer
 	plain             bool
 	minRenderInterval time.Duration
+	isFinal           func(S) bool
+	printed           map[string]bool
 	lastRender        time.Time
 	lastContent       string
 	pendingRender     bool
@@ -88,6 +92,12 @@ type Config[S comparable] struct {
 	// MinRenderInterval overrides DefaultMinRenderInterval. Values <= 0
 	// select the default.
 	MinRenderInterval time.Duration
+	// IsFinal reports whether a status is final: the item will not change
+	// again. In plain mode, an item's final line is printed as soon as it
+	// reaches a final status instead of waiting for Stop. When nil, no
+	// status is final and plain mode keeps its old behavior of printing
+	// every final line at Stop.
+	IsFinal func(S) bool
 }
 
 // New creates a new BaseTracker with the given items and configuration.
@@ -115,6 +125,8 @@ func New[S comparable](itemNames []string, config Config[S]) *BaseTracker[S] {
 		out:               out,
 		plain:             shouldUsePlain(runtime.GOOS, isTerminal(out)),
 		minRenderInterval: interval,
+		isFinal:           config.IsFinal,
+		printed:           make(map[string]bool),
 	}
 
 	for _, name := range itemNames {
@@ -264,6 +276,15 @@ func (bt *BaseTracker[S]) UpdateStatus(name string, status S, message string) {
 	progress.Message = message
 
 	bt.render()
+
+	// In plain mode there is no live area, so a final line printed only
+	// at Stop would leave the user staring at a frozen screen while the
+	// work runs. Print it as soon as the item reaches a final status;
+	// Stop prints only the items that never got there.
+	if bt.plain && bt.isFinal != nil && bt.isFinal(status) && !bt.printed[name] {
+		bt.printed[name] = true
+		_, _ = fmt.Fprintln(bt.out, bt.formatStatusPlain(progress))
+	}
 }
 
 // AddItem dynamically adds a new item to the tracker.
@@ -399,6 +420,11 @@ func (bt *BaseTracker[S]) printFinalLines() {
 	for _, name := range bt.order {
 		progress, ok := bt.items[name]
 		if !ok || progress == nil {
+			continue
+		}
+		// Items whose final line was already streamed when they
+		// completed are not printed again.
+		if bt.printed[name] {
 			continue
 		}
 		// Best-effort final output: there is nowhere to report a write

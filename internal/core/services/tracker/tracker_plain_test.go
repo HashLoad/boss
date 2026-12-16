@@ -221,3 +221,59 @@ func TestFormatStatus_LongNameKeepsSpaceBeforeStatus(t *testing.T) {
 		t.Errorf("formatStatusPlain() with message = %q, want a space between the name and the status", plain)
 	}
 }
+
+// TestBaseTracker_NonTTY_StreamsFinalLines verifies the plain-mode
+// streaming: when IsFinal is provided, an item's final line is printed
+// as soon as it reaches a final status, instead of waiting for Stop.
+// Stop then prints only the items that never reached a final status,
+// so every item still appears exactly once.
+func TestBaseTracker_NonTTY_StreamsFinalLines(t *testing.T) {
+	var out bytes.Buffer
+	tr := New([]string{"alpha", "beta", "gamma"}, Config[TestStatus]{
+		DefaultStatus: StatusPending,
+		StatusConfig:  testStatusConfig,
+		Output:        &out,
+		IsFinal: func(s TestStatus) bool {
+			return s == StatusDone || s == StatusError
+		},
+	})
+
+	if !tr.IsPlain() {
+		t.Fatal("expected plain mode for a non-terminal output")
+	}
+
+	if err := tr.Start(); err != nil {
+		t.Fatalf("Start() failed: %v", err)
+	}
+
+	tr.UpdateStatus("alpha", StatusRunning, "")
+	if out.Len() != 0 {
+		t.Fatalf("expected no output for a non-final status, got %q", out.String())
+	}
+
+	tr.UpdateStatus("alpha", StatusDone, "")
+	if !strings.Contains(out.String(), "alpha") {
+		t.Fatalf("expected alpha's final line right after it completed, got %q", out.String())
+	}
+
+	tr.UpdateStatus("beta", StatusError, "boom")
+	tr.UpdateStatus("gamma", StatusRunning, "")
+
+	tr.Stop()
+
+	lines := strings.Split(strings.TrimSuffix(out.String(), "\n"), "\n")
+	if len(lines) != 3 {
+		t.Fatalf("expected exactly 3 final lines, got %d: %q", len(lines), out.String())
+	}
+	for _, want := range []string{"alpha", "beta", "gamma"} {
+		count := 0
+		for _, line := range lines {
+			if strings.Contains(line, want) {
+				count++
+			}
+		}
+		if count != 1 {
+			t.Errorf("expected exactly one final line for %q, got %d in %q", want, count, out.String())
+		}
+	}
+}

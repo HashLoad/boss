@@ -206,6 +206,9 @@ func NewProgressTracker(deps []domain.Dependency) *ProgressTracker {
 		Tracker: tracker.New(names, tracker.Config[DependencyStatus]{
 			DefaultStatus: StatusWaiting,
 			StatusConfig:  dependencyStatusConfig,
+			IsFinal: func(s DependencyStatus) bool {
+				return s == StatusCompleted || s == StatusSkipped || s == StatusFailed || s == StatusWarning
+			},
 		}),
 		updated: make(map[string]bool),
 		final:   make(map[string]DependencyStatus),
