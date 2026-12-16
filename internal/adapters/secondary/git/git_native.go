@@ -30,12 +30,11 @@ func gitCommand(args ...string) *exec.Cmd {
 	return exec.CommandContext(context.Background(), "git", args...) // #nosec G204 -- Controlled git command
 }
 
-func checkHasGitClient() {
-	command := exec.CommandContext(context.Background(), "where", "git")
-	_, err := command.Output()
-	if err != nil {
-		msg.Die("❌ 'git.exe' not found in path")
+func checkHasGitClient() error {
+	if _, err := exec.LookPath("git"); err != nil {
+		return fmt.Errorf("git executable not found in PATH: %w", err)
 	}
+	return nil
 }
 
 // CloneCacheNative clones the dependency repository to the cache using the native git client.
@@ -56,7 +55,9 @@ func UpdateCacheNative(dep domain.Dependency) (*git2.Repository, error) {
 }
 
 func doClone(dep domain.Dependency) error {
-	checkHasGitClient()
+	if err := checkHasGitClient(); err != nil {
+		return err
+	}
 
 	dirModule := paths.ModuleDir(env.GetModulesDir(), dep)
 	dir := "--separate-git-dir=" + filepath.Join(env.GetCacheDir(), dep.HashName())
@@ -102,7 +103,9 @@ func writeDotGitFile(dep domain.Dependency) {
 }
 
 func getWrapperFetch(dep domain.Dependency) error {
-	checkHasGitClient()
+	if err := checkHasGitClient(); err != nil {
+		return err
+	}
 
 	dirModule := paths.ModuleDir(env.GetModulesDir(), dep)
 
