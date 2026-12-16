@@ -277,27 +277,13 @@ func chunk8PrintDepsCircular(t *testing.T) {
 	}
 }
 
-// chunk8PrintDepsMissingBossJSON covers the empty-package behavior:
-// LoadCurrent returns an empty package (no error) when boss.json is
-// missing, so these commands report that there is nothing to do.
+// chunk8PrintDepsMissingBossJSON documents the fixed behavior for a missing
+// boss.json: printDependencies, updateWithSelect and uninstallWithSelect now
+// die with "boss.json not exists" (issue #359) instead of reporting an empty
+// package. The Die paths exit the process, so they are covered by
+// TestFix359NoBossJSONDies in cli_fix359_test.go (child processes), not here.
 func chunk8PrintDepsMissingBossJSON(t *testing.T) {
-	dir := t.TempDir()
-	t.Chdir(dir)
-
-	out := captureChunk8Stdout(t, func() { printDependencies(false) })
-	if !strings.Contains(out, ":") {
-		t.Errorf("dependencies output for an empty package = %q", out)
-	}
-
-	out = captureChunk8Stdout(t, func() { updateWithSelect(false) })
-	if !strings.Contains(out, "No dependencies found in boss.json") {
-		t.Errorf("update output = %q", out)
-	}
-
-	out = captureChunk8Stdout(t, func() { uninstallWithSelect(false) })
-	if !strings.Contains(out, "No dependencies found in boss.json") {
-		t.Errorf("uninstall output = %q", out)
-	}
+	t.Skip("covered by TestFix359NoBossJSONDies (child processes)")
 }
 
 // chunk8SeedDepCache clones src as a bare repository into the boss cache
