@@ -75,6 +75,14 @@ func NewBuildTracker(packageNames []string) *BuildTracker {
 		Tracker: tracker.New(names, tracker.Config[BuildStatus]{
 			DefaultStatus: BuildStatusWaiting,
 			StatusConfig:  buildStatusConfig,
+			IsFinal: func(s BuildStatus) bool {
+				switch s {
+					case BuildStatusSuccess, BuildStatusFailed, BuildStatusSkipped:
+					return true
+				default:
+					return false
+			}
+			},
 		}),
 	}
 }
