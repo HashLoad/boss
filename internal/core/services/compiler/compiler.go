@@ -37,9 +37,12 @@ func Build(pkg *domain.Package, compilerVersion, platform string) {
 		msg.Info("   Binary: %s", selected.Path)
 	}
 
-	buildOrderedPackages(pkg, selected)
-	graph := LoadOrderGraphAll(pkg)
-	if err := saveLoadOrder(graph); err != nil {
+	// The graph is built once and shared: the compile step and the
+	// load-order save used to rebuild it from disk separately, and the
+	// walk itself re-read every shared module once per path.
+	graph := buildDependencyGraph(pkg)
+	buildOrderedPackages(pkg, selected, graph)
+	if err := saveLoadOrder(graph.Queue(pkg, true)); err != nil {
 		msg.Warn("⚠️ Failed to save build order: %v", err)
 	}
 }
@@ -65,11 +68,15 @@ func saveLoadOrder(queue *domain.NodeQueue) error {
 	return nil
 }
 
-func buildOrderedPackages(pkg *domain.Package, selectedCompiler *compilerselector.SelectedCompiler) {
+func buildOrderedPackages(
+	pkg *domain.Package,
+	selectedCompiler *compilerselector.SelectedCompiler,
+	graph *domain.GraphItem,
+) {
 	// No save here: DoInstall saves boss.json/boss.lock.json once, after
 	// the build, and nothing during the build reads them back from disk.
-	queue := loadOrderGraph(pkg)
-	packageNames, withProjects := extractPackageNames(pkg)
+	queue := graph.Queue(pkg, false)
+	packageNames, withProjects := extractPackageNames(pkg, graph)
 
 	// When quiet mode was already on (e.g. boss install -q), the build must
 	// stay quiet: no build tracker and no reset of quiet mode at the end.
@@ -105,10 +112,10 @@ func buildOrderedPackages(pkg *domain.Package, selectedCompiler *compilerselecto
 
 // extractPackageNames lists the changed packages in build order, and counts
 // how many of them actually declare a Delphi project to compile.
-func extractPackageNames(pkg *domain.Package) ([]string, int) {
+func extractPackageNames(pkg *domain.Package, graph *domain.GraphItem) ([]string, int) {
 	var packageNames []string
 	withProjects := 0
-	tempQueue := loadOrderGraph(pkg)
+	tempQueue := graph.Queue(pkg, false)
 	for !tempQueue.IsEmpty() {
 		node := tempQueue.Dequeue()
 		packageNames = append(packageNames, node.Dep.Name())

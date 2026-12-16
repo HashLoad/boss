@@ -131,12 +131,90 @@ func TestLoadOrderGraph_TransitiveDependency(t *testing.T) {
 func TestExtractPackageNames(t *testing.T) {
 	t.Chdir(t.TempDir())
 	pkg := coverageTestPackage(t)
-	if names, _ := extractPackageNames(pkg); len(names) != 0 {
+	if names, _ := extractPackageNames(pkg, buildDependencyGraph(pkg)); len(names) != 0 {
 		t.Fatalf("extractPackageNames() with no changes = %v, want empty", names)
 	}
 	coverageMarkChanged(pkg, "github.com/hashload/horse", "github.com/hashload/dataset-serialize")
-	names, _ := extractPackageNames(pkg)
+	names, _ := extractPackageNames(pkg, buildDependencyGraph(pkg))
 	if len(names) != 2 {
 		t.Fatalf("extractPackageNames() = %v, want 2 names", names)
+	}
+}
+
+func coverageWriteModule(t *testing.T, dir, name, manifest string) {
+	t.Helper()
+	moduleDir := filepath.Join(dir, "modules", name)
+	if err := os.MkdirAll(moduleDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(moduleDir, "boss.json"), []byte(manifest), 0600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestBuildDependencyGraph_SharedDependencyTraversedOnce(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	// a and b both depend on c: c must appear exactly once in the graph,
+	// before both of its consumers.
+	coverageWriteModule(t, dir, "a", `{"name":"a","version":"1.0.0","dependencies":{"example.com/diamond/c":"1.0.0"}}`)
+	coverageWriteModule(t, dir, "b", `{"name":"b","version":"1.0.0","dependencies":{"example.com/diamond/c":"1.0.0"}}`)
+	coverageWriteModule(t, dir, "c", `{"name":"c","version":"1.0.0"}`)
+
+	pkg := domain.NewPackage()
+	pkg.Dependencies = map[string]string{
+		"example.com/diamond/a": "1.0.0",
+		"example.com/diamond/b": "1.0.0",
+	}
+	pkg.Lock.Installed = map[string]domain.LockedDependency{}
+
+	names := coverageQueueNames(t, pkg, true)
+	if len(names) != 3 {
+		t.Fatalf("LoadOrderGraphAll() returned %d nodes, want 3: %v", len(names), names)
+	}
+	want := map[string]bool{
+		"example_com_diamond_a": true,
+		"example_com_diamond_b": true,
+		"example_com_diamond_c": true,
+	}
+	for i, name := range names {
+		if !want[name] {
+			t.Fatalf("unexpected node %q in queue %v", name, names)
+		}
+		if name == "example_com_diamond_c" && i != 0 {
+			t.Fatalf("queue %v has c after its consumers, want c first", names)
+		}
+	}
+}
+
+func TestLoadGraph_SkipsAlreadySeenDependencies(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	// a depends on c, c depends on d. With c already seen, the walk must
+	// still record the a -> c edge but must not descend into c's subtree,
+	// so d never appears in the graph.
+	coverageWriteModule(t, dir, "a", `{"name":"a","version":"1.0.0","dependencies":{"example.com/diamond/c":"1.0.0"}}`)
+	coverageWriteModule(t, dir, "c", `{"name":"c","version":"1.0.0","dependencies":{"example.com/diamond/d":"1.0.0"}}`)
+	coverageWriteModule(t, dir, "d", `{"name":"d","version":"1.0.0"}`)
+
+	pkg := domain.NewPackage()
+	pkg.Dependencies = map[string]string{"example.com/diamond/a": "1.0.0"}
+	pkg.Lock.Installed = map[string]domain.LockedDependency{}
+
+	graph := &domain.GraphItem{}
+	seen := map[string]bool{"example_com_diamond_c": true}
+	loadGraph(graph, nil, pkg.GetParsedDependencies(), nil, seen)
+	queue := graph.Queue(pkg, true)
+	var names []string
+	for !queue.IsEmpty() {
+		names = append(names, queue.Dequeue().Dep.Name())
+	}
+	if len(names) != 2 {
+		t.Fatalf("loadGraph() with c seen returned %v, want [a c] without d", names)
+	}
+	for _, name := range names {
+		if name == "example_com_diamond_d" {
+			t.Fatalf("loadGraph() traversed into already-seen c and found d: %v", names)
+		}
 	}
 }

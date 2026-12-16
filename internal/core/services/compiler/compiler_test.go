@@ -259,7 +259,7 @@ func TestExtractPackageNames_CountsProjects(t *testing.T) {
 			withoutProj.GetKey(): {Changed: true},
 		}},
 	}
-	names, withProjects := extractPackageNames(pkg)
+	names, withProjects := extractPackageNames(pkg, buildDependencyGraph(pkg))
 	if len(names) != 2 {
 		t.Fatalf("expected 2 package names, got %d (%v)", len(names), names)
 	}
