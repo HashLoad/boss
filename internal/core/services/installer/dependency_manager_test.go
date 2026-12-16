@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"sync"
 	"testing"
 
 	goGit "github.com/go-git/go-git/v5"
@@ -54,7 +55,10 @@ func (f *fakeGitClient) GetTagsShortName(_ *goGit.Repository) []string {
 }
 
 // countingFileSystem counts WriteFile calls on top of an in-memory store.
+// It is safe for concurrent use: the parallel prefetch shares one cache
+// service, so reads and writes can overlap.
 type countingFileSystem struct {
+	mu         sync.Mutex
 	files      map[string][]byte
 	writeCalls int
 }
@@ -64,6 +68,8 @@ func newCountingFileSystem() *countingFileSystem {
 }
 
 func (m *countingFileSystem) ReadFile(name string) ([]byte, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	if data, ok := m.files[name]; ok {
 		return data, nil
 	}
@@ -71,6 +77,8 @@ func (m *countingFileSystem) ReadFile(name string) ([]byte, error) {
 }
 
 func (m *countingFileSystem) WriteFile(name string, data []byte, _ os.FileMode) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	m.files[name] = data
 	m.writeCalls++
 	return nil
@@ -95,6 +103,8 @@ func (m *countingFileSystem) Create(_ string) (io.WriteCloser, error) {
 }
 
 func (m *countingFileSystem) Exists(name string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	_, ok := m.files[name]
 	return ok
 }
