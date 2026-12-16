@@ -88,6 +88,12 @@ type Config[S comparable] struct {
 	// MinRenderInterval overrides DefaultMinRenderInterval. Values <= 0
 	// select the default.
 	MinRenderInterval time.Duration
+	// IsFinal reports whether a status is final: the item will not change
+	// again. In plain mode, an item's final line is printed as soon as it
+	// reaches a final status instead of waiting for Stop. When nil, no
+	// status is final and plain mode keeps its old behavior of printing
+	// every final line at Stop.
+	IsFinal func(S) bool
 }
 
 // New creates a new BaseTracker with the given items and configuration.
