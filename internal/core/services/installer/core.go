@@ -268,8 +268,12 @@ func (ic *installContext) addDeferredMessagef(format string, args ...any) {
 // printSummary prints the one-line npm-style summary with the final counts
 // and total time. It replaces the old generic success line, so a successful
 // run prints exactly one closing line. The summary is printed even in quiet
-// mode: it is the only output quiet mode keeps.
+// mode: it is the only output quiet mode keeps. Silent mode skips it
+// entirely: a housekeeping install prints nothing at all.
 func (ic *installContext) printSummary(start time.Time) {
+	if ic.options.Silent {
+		return
+		}
 	wasQuiet := msg.IsQuietMode()
 	msg.SetQuietMode(false)
 	msg.Success("%s", ic.progress.FormatSummary(time.Since(start)))
