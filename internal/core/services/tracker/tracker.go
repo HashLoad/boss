@@ -125,6 +125,8 @@ func New[S comparable](itemNames []string, config Config[S]) *BaseTracker[S] {
 		out:               out,
 		plain:             shouldUsePlain(runtime.GOOS, isTerminal(out)),
 		minRenderInterval: interval,
+		isFinal:           config.IsFinal,
+		printed:           make(map[string]bool),
 	}
 
 	for _, name := range itemNames {
