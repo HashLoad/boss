@@ -434,6 +434,38 @@ type upToDateFixture struct {
 	newContext func(lockedVersion string, useLocked bool, args ...string) *installContext
 }
 
+// writeWorktreeFile creates name with content in the worktree.
+func writeWorktreeFile(t *testing.T, wt *goGit.Worktree, name, content string) {
+	t.Helper()
+	file, err := wt.Filesystem.Create(name)
+	if err != nil {
+		t.Fatalf("Create(%s) error = %v", name, err)
+	}
+	if _, err = file.Write([]byte(content)); err != nil {
+		t.Fatalf("Write(%s) error = %v", name, err)
+	}
+	if err = file.Close(); err != nil {
+		t.Fatalf("Close(%s) error = %v", name, err)
+	}
+}
+
+// commitWorktreeFiles stages the named files and commits them.
+func commitWorktreeFiles(t *testing.T, wt *goGit.Worktree, message string, names ...string) plumbing.Hash {
+	t.Helper()
+	for _, name := range names {
+		if _, err := wt.Add(name); err != nil {
+			t.Fatalf("Add(%s) error = %v", name, err)
+		}
+	}
+	hash, err := wt.Commit(message, &goGit.CommitOptions{
+		Author: &object.Signature{Name: "test", Email: "test@example.com", When: time.Now()},
+	})
+	if err != nil {
+		t.Fatalf("Commit() error = %v", err)
+	}
+	return hash
+}
+
 func newUpToDateFixture(t *testing.T) *upToDateFixture {
 	t.Helper()
 
@@ -463,47 +495,18 @@ func newUpToDateFixture(t *testing.T) *upToDateFixture {
 	if err != nil {
 		t.Fatalf("Worktree() error = %v", err)
 	}
-	writeFile := func(name, content string) {
-		t.Helper()
-		file, err := wt.Filesystem.Create(name)
-		if err != nil {
-			t.Fatalf("Create(%s) error = %v", name, err)
-		}
-		if _, err = file.Write([]byte(content)); err != nil {
-			t.Fatalf("Write(%s) error = %v", name, err)
-		}
-		if err = file.Close(); err != nil {
-			t.Fatalf("Close(%s) error = %v", name, err)
-		}
-	}
-	commit := func(message string) plumbing.Hash {
-		t.Helper()
-		for _, name := range []string{"unit.pas", "boss.json", "README.md"} {
-			if _, err := wt.Add(name); err != nil {
-				t.Fatalf("Add(%s) error = %v", name, err)
-			}
-		}
-		hash, err := wt.Commit(message, &goGit.CommitOptions{
-			Author: &object.Signature{Name: "test", Email: "test@example.com", When: time.Now()},
-		})
-		if err != nil {
-			t.Fatalf("Commit() error = %v", err)
-		}
-		return hash
-	}
-
 	// The module declares a mainsrc and carries a file outside it, so a
 	// subtest can simulate the post-install prune (issue #150) by
 	// deleting that file from the worktree.
-	writeFile("unit.pas", "unit one;\n")
-	writeFile("boss.json", "{\"mainsrc\": \"./src\"}\n")
-	writeFile("README.md", "# test\n")
-	commitV1 := commit("v1.0.0")
+	writeWorktreeFile(t, wt, "unit.pas", "unit one;\n")
+	writeWorktreeFile(t, wt, "boss.json", "{\"mainsrc\": \"./src\"}\n")
+	writeWorktreeFile(t, wt, "README.md", "# test\n")
+	commitV1 := commitWorktreeFiles(t, wt, "v1.0.0", "unit.pas", "boss.json", "README.md")
 	if _, err := repo.CreateTag("v1.0.0", commitV1, nil); err != nil {
 		t.Fatalf("CreateTag(v1.0.0) error = %v", err)
 	}
-	writeFile("unit.pas", "unit one;\n// v1.1 change\n")
-	commitV2 := commit("v1.1.0")
+	writeWorktreeFile(t, wt, "unit.pas", "unit one;\n// v1.1 change\n")
+	commitV2 := commitWorktreeFiles(t, wt, "v1.1.0", "unit.pas")
 	if _, err := repo.CreateTag("v1.1.0", commitV2, &goGit.CreateTagOptions{
 		Tagger:  &object.Signature{Name: "test", Email: "test@example.com", When: time.Now()},
 		Message: "release v1.1.0",
