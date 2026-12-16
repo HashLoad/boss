@@ -1,5 +1,9 @@
 #define BossName "Boss"
-#define BossVersion "{%VERSION|0.0.1}"
+#if GetEnv("VERSION") != ""
+#define BossVersion GetEnv("VERSION")
+#else
+#define BossVersion "0.0.1"
+#endif
 #define BossPublisher "Hashload"
 #define BossURL "https://github.com/hashload/boss"
 #if GetEnv("BIN_DIR") != ""
