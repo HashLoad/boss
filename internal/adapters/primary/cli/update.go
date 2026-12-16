@@ -54,11 +54,13 @@ func updateCmdRegister(root *cobra.Command) {
 func updateWithSelect(quiet bool) {
 	pkg, err := pkgmanager.LoadPackage()
 	if err != nil {
-		if os.IsNotExist(err) {
-			msg.Die("boss.json not exists in " + env.GetCurrentDir())
-		} else {
-			msg.Die("Fail on open dependencies file: %s", err)
-		}
+		msg.Die("Fail on open dependencies file: %s", err)
+	}
+
+	// LoadCurrent returns an empty package with a nil error when boss.json
+	// does not exist, so the missing file must be checked explicitly.
+	if _, statErr := os.Stat(env.GetBossFile()); os.IsNotExist(statErr) {
+		msg.Die("boss.json not exists in " + env.GetCurrentDir())
 	}
 
 	deps := pkg.GetParsedDependencies()

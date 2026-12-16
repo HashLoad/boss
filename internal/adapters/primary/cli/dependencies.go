@@ -63,11 +63,13 @@ func printDependencies(showVersion bool) {
 	var tree = treeprint.New()
 	pkg, err := pkgmanager.LoadPackage()
 	if err != nil {
-		if os.IsNotExist(err) {
-			msg.Die(consts.FilePackage + " not exists in " + env.GetCurrentDir())
-		} else {
-			msg.Die("Fail on open dependencies file: %s", err)
-		}
+		msg.Die("Fail on open dependencies file: %s", err)
+	}
+
+	// LoadCurrent returns an empty package with a nil error when boss.json
+	// does not exist, so the missing file must be checked explicitly.
+	if _, statErr := os.Stat(env.GetBossFile()); os.IsNotExist(statErr) {
+		msg.Die(consts.FilePackage + " not exists in " + env.GetCurrentDir())
 	}
 
 	main := tree.AddBranch(pkg.Name + ":")
