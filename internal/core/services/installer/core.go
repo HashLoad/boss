@@ -138,7 +138,11 @@ func DoInstall(config env.ConfigProvider, options InstallOptions, pkg *domain.Pa
 }
 
 // reportNoDependencies reports that there is nothing to install.
-func reportNoDependencies(quiet bool) {
+// Silent mode prints nothing at all.
+func reportNoDependencies(quiet, silent bool) {
+	if silent {
+		return
+		}
 	if quiet {
 		msg.SetQuietMode(false)
 		msg.Success("✅ No dependencies to install")
