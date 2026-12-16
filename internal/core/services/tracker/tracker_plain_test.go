@@ -233,7 +233,7 @@ func TestBaseTracker_NonTTY_StreamsFinalLines(t *testing.T) {
 		DefaultStatus: StatusPending,
 		StatusConfig:  testStatusConfig,
 		Output:        &out,
-		IsFinal:       func(s TestStatus) bool {
+		IsFinal: func(s TestStatus) bool {
 			return s == StatusDone || s == StatusError
 		},
 	})
@@ -243,7 +243,7 @@ func TestBaseTracker_NonTTY_StreamsFinalLines(t *testing.T) {
 	}
 
 	if err := tr.Start(); err != nil {
-		t.Fatalf("Start() failed: %v", err)   
+		t.Fatalf("Start() failed: %v", err)
 	}
 
 	tr.UpdateStatus("alpha", StatusRunning, "")
@@ -255,12 +255,12 @@ func TestBaseTracker_NonTTY_StreamsFinalLines(t *testing.T) {
 	if !strings.Contains(out.String(), "alpha") {
 		t.Fatalf("expected alpha's final line right after it completed, got %q", out.String())
 	}
-	
+
 	tr.UpdateStatus("beta", StatusError, "boom")
 	tr.UpdateStatus("gamma", StatusRunning, "")
-	
+
 	tr.Stop()
-	
+
 	lines := strings.Split(strings.TrimSuffix(out.String(), "\n"), "\n")
 	if len(lines) != 3 {
 		t.Fatalf("expected exactly 3 final lines, got %d: %q", len(lines), out.String())
