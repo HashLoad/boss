@@ -8,8 +8,10 @@ import (
 	"testing"
 
 	"github.com/hashload/boss/internal/core/domain"
+	"github.com/hashload/boss/internal/core/services/paths"
 	"github.com/hashload/boss/internal/infra"
 	"github.com/hashload/boss/pkg/consts"
+	"github.com/hashload/boss/pkg/env"
 )
 
 func TestGetCompilerParameters(t *testing.T) {
@@ -235,4 +237,46 @@ func TestEnsureArtifacts(t *testing.T) {
 	artifactMgr.EnsureArtifacts(lockedDep, dep, tmpDir)
 
 	// The function should have collected artifacts
+}
+
+// TestExtractPackageNames_CountsProjects proves the compile step knows which
+// changed packages actually declare a project: packages without projects are
+// only ever reported as skipped.
+func TestExtractPackageNames_CountsProjects(t *testing.T) {
+	projDir := t.TempDir()
+	t.Chdir(projDir)
+	withProj := domain.ParseDependency("example.com/test/with-proj", "^1.0.0")
+	withoutProj := domain.ParseDependency("example.com/test/without-proj", "^1.0.0")
+	writeModuleBossJSON(t, withProj, `{"projects": ["with-proj.dproj"]}`)
+	writeModuleBossJSON(t, withoutProj, `{}`)
+	pkg := &domain.Package{
+		Dependencies: map[string]string{
+			withProj.Repository:    "^1.0.0",
+			withoutProj.Repository: "^1.0.0",
+		},
+		Lock: domain.PackageLock{Installed: map[string]domain.LockedDependency{
+			withProj.GetKey():    {Changed: true},
+			withoutProj.GetKey(): {Changed: true},
+		}},
+	}
+	names, withProjects := extractPackageNames(pkg)
+	if len(names) != 2 {
+		t.Fatalf("expected 2 package names, got %d (%v)", len(names), names)
+	}
+	if withProjects != 1 {
+		t.Errorf("expected 1 package with projects, got %d", withProjects)
+	}
+}
+
+// writeModuleBossJSON writes a boss.json for a dependency under the modules
+// directory, where loadOrderGraph and packageHasProjects read it from.
+func writeModuleBossJSON(t *testing.T, dep domain.Dependency, content string) {
+	t.Helper()
+	dir := paths.ModuleDir(env.GetModulesDir(), dep)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatalf("MkdirAll(%s) error = %v", dir, err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, consts.FilePackage), []byte(content), 0o644); err != nil {
+		t.Fatalf("WriteFile(boss.json) error = %v", err)
+	}
 }
