@@ -2,6 +2,7 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 	"github.com/hashload/boss/internal/core/services/gc"
 	"github.com/hashload/boss/pkg/env"
 	"github.com/hashload/boss/pkg/msg"
+	"github.com/mattn/go-isatty"
 	"github.com/pterm/pterm"
 	"github.com/spf13/cobra"
 )
@@ -68,6 +70,15 @@ func removeCacheWithConfirmation() error {
 	msg.Info("  Modules: %d", moduleCount)
 	msg.Info("  Size: %s", sizeStr)
 	msg.Info("  Path: %s\n", modulesDir)
+
+	// The interactive confirmation reads key presses from the terminal.
+	// Without a TTY its keyboard listener spins on empty reads instead of
+	// returning, so the command would hang forever in scripts and CI.
+	// Refuse to prompt when stdin is not a terminal.
+	if !isatty.IsTerminal(os.Stdin.Fd()) && !isatty.IsCygwinTerminal(os.Stdin.Fd()) {
+		return errors.New("cannot ask for confirmation: stdin is not a terminal; " +
+			"run 'boss config cache rm' in an interactive terminal")
+	}
 
 	result, _ := pterm.DefaultInteractiveConfirm.
 		WithDefaultValue(false).
