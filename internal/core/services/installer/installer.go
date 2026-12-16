@@ -25,6 +25,10 @@ type InstallOptions struct {
 	// Quiet suppresses intermediate output: no progress tracker and no
 	// per-dependency lines, only errors and a single final summary.
 	Quiet bool
+	// Silent suppresses all output, including the final summary. It is
+	// for housekeeping installs the user did not ask for, such as the
+	// startup install of internal modules.
+	Silent bool
 }
 
 // createLockService creates a new lock service instance.
