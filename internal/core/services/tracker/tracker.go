@@ -276,6 +276,15 @@ func (bt *BaseTracker[S]) UpdateStatus(name string, status S, message string) {
 	progress.Message = message
 
 	bt.render()
+
+	// In plain mode there is no live area, so a final line printed only
+	// at Stop would leave the user staring at a frozen screen while the
+	// work runs. Print it as soon as the item reaches a final status;
+	// Stop prints only the items that never got there.
+	if bt.plain && bt.isFinal != nil && bt.isFinal(status) && !bt.printed[name] {
+		bt.printed[name] = true
+		_, _ = fmt.Fprintln(bt.out, bt.formatStatusPlain(progress))
+	}
 }
 
 // AddItem dynamically adds a new item to the tracker.
