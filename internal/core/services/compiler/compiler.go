@@ -81,6 +81,15 @@ func buildOrderedPackages(pkg *domain.Package, selectedCompiler *compilerselecto
 	// compile is noise.
 	if len(packageNames) == 0 || withProjects == 0 {
 		msg.Info("📄 No packages to compile.\n")
+		// The build still marks every changed package as processed, exactly
+		// like processPackageNode does on its skip paths: a package that
+		// was checked is no longer "changed", even when nothing compiled.
+		for !queue.IsEmpty() {
+			node := queue.Dequeue()
+			dependency := pkg.Lock.GetInstalled(node.Dep)
+			dependency.Changed = false
+			pkg.Lock.SetInstalled(node.Dep, dependency)
+		}
 		return
 	}
 
