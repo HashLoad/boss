@@ -143,7 +143,7 @@ func reportNoDependencies(quiet, silent bool) {
 	if silent {
 		return
 		}
-	if quiet {
+	if quiet{
 		msg.SetQuietMode(false)
 		msg.Success("✅ No dependencies to install")
 	} else {
@@ -278,7 +278,7 @@ func (ic *installContext) printSummary(start time.Time) {
 	if ic.options.Silent {
 		return
 		}
-	wasQuiet := msg.IsQuietMode()
+	wasQuiet := msg.IsQuietMode)
 	msg.SetQuietMode(false)
 	msg.Success("%s", ic.progress.FormatSummary(time.Since(start)))
 	msg.SetQuietMode(wasQuiet)
