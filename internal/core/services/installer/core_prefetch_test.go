@@ -176,6 +176,68 @@ func TestPrefetchDependencies_SkipsLocalDependencies(t *testing.T) {
 	}
 }
 
+// TestPrefetchDependencies_SkipsVisitedDependencies proves the prefetch does
+// not re-check a dependency already processed in this run: a shared transitive
+// dependency is declared by several parent modules, and the filter of each
+// later ensureModules call must not pay the fast-path check again for it.
+func TestPrefetchDependencies_SkipsVisitedDependencies(t *testing.T) {
+	visited := domain.ParseDependency("example.com/test/dep-visited", "^1.0.0")
+	remote := domain.ParseDependency("example.com/test/dep-remote", "^1.0.0")
+	gitClient := &concurrentFakeGitClient{
+		failOn:  visited.Repository,
+		failErr: errors.New("must not fetch an already-processed dependency"),
+		tags:    []string{"v1.0.0"},
+	}
+	ic := newPrefetchTestContext(t, gitClient)
+	ic.visited[visited.Name()] = true
+
+	if err := ic.prefetchDependencies([]domain.Dependency{visited, remote}); err != nil {
+		t.Fatalf("prefetchDependencies() error = %v", err)
+	}
+
+	gitClient.mu.Lock()
+	calls := gitClient.calls
+	gitClient.mu.Unlock()
+	if calls != 1 {
+		t.Errorf("expected 1 fetch (the remote dependency only), got %d", calls)
+	}
+}
+
+// TestEnsureSingleModule_ReusesPrefetchVerdict proves the sequential loop
+// reuses the verdict the prefetch filter computed instead of evaluating the
+// fast path a second time: the worktree is dirtied after the prefetch, so a
+// fresh check would fail and fetch — reaching the fetcher here proves the
+// loop re-evaluated. Within a real run the worktree cannot change between
+// the filter and the loop for the same dependency (the fetch only touches
+// the cache, and an install only touches its own module), so the dirtied
+// file below only exists to prove the memoized verdict is consulted.
+func TestEnsureSingleModule_ReusesPrefetchVerdict(t *testing.T) {
+	f := newUpToDateFixture(t)
+	ctx := f.newContext("v1.0.0", true)
+	gitClient := &concurrentFakeGitClient{
+		failOn:  f.dep.Repository,
+		failErr: errors.New("must not fetch: the prefetch verdict is cached"),
+		tags:    []string{"v1.0.0"},
+	}
+	ctx.depManager = NewDependencyManager(
+		env.GlobalConfiguration(),
+		gitClient,
+		NewDependencyCache(),
+		cache.NewCacheService(newCountingFileSystem()),
+	)
+	if err := ctx.prefetchDependencies([]domain.Dependency{f.dep}); err != nil {
+		t.Fatalf("prefetchDependencies() error = %v", err)
+	}
+	writeWorktreeFile(t, f.wt, "unit.pas", "unit one;\n// tampered\n")
+	pkg := &domain.Package{Dependencies: map[string]string{}}
+	if err := ctx.ensureSingleModule(pkg, f.dep); err != nil {
+		t.Fatalf("ensureSingleModule() error = %v", err)
+	}
+	if ctx.skipped != 1 {
+		t.Errorf("expected 1 skipped dependency, got %d", ctx.skipped)
+	}
+}
+
 // TestPrefetchDependencies_SkipsUpToDateDependencies proves the prefetch
 // does not fetch dependencies the locked-install fast path would skip: a
 // repeat install must not pay any remote fetch for modules already checked
