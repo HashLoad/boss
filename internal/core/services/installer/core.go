@@ -48,6 +48,12 @@ type installContext struct {
 	depManager       *DependencyManager
 	requestedDeps    map[string]bool // Track which dependencies were explicitly requested
 	layout           *moduleLayout   // Resolves on-disk folder names (issue #315)
+	// fastPathVerdict memoizes the locked-install fast-path verdict per
+	// dependency for this run: the prefetch filter and the sequential loop
+	// would otherwise evaluate the same worktree status twice, and the
+	// filter of a later ensureModules call would evaluate it again for
+	// every parent module that declares the dependency.
+	fastPathVerdict map[string]bool
 	// preInstalled records the dependency keys present in the lock before
 	// this run, so the summary can tell a fresh install ("installed")
 	// apart from a dependency that was already in this project
@@ -90,6 +96,7 @@ func newInstallContext(config env.ConfigProvider, pkg *domain.Package, options I
 		requestedDeps:    requestedDeps,
 		layout:           newModuleLayout(env.GetModulesDir(), &pkg.Lock),
 		preInstalled:     preInstalled,
+		fastPathVerdict:  make(map[string]bool),
 	}
 }
 
@@ -468,10 +475,19 @@ func (ic *installContext) prefetchDependencies(deps []domain.Dependency) error {
 			continue
 		}
 		seen[dep.Name()] = true
+		// A dependency already processed in this run needs no second
+		// verdict: the sequential loop already decided it once, and
+		// re-checking it here would pay the full local check again for
+		// every parent module that declares it (processOthers runs
+		// ensureDependencies once per installed module, so a shared
+		// transitive dependency is re-checked once per parent).
+		if ic.visited[dep.Name()] {
+			continue
+		}
 		// A locked install that is already up to date needs no fetch: the
 		// sequential loop will skip it via the fast path. Fetching it first
 		// would pay the full remote cost on every repeat install.
-		if ic.checkIfUpToDateFromLock(dep, dep.Name()) {
+		if ic.isUpToDateFromLock(dep, dep.Name()) {
 			continue
 		}
 		fetch = append(fetch, dep)
@@ -577,7 +593,7 @@ func (ic *installContext) ensureSingleModule(pkg *domain.Package, dep domain.Dep
 	// exists, is at the locked ref, or is clean — so it could leave a
 	// missing, modified, or wrong-version checkout in place. The fast path
 	// below verifies all of that.)
-	if ic.checkIfUpToDateFromLock(dep, depName) {
+	if ic.isUpToDateFromLock(dep, depName) {
 		ic.reportSkipped(depName, consts.StatusMsgUpToDate)
 		return nil
 	}
@@ -669,6 +685,20 @@ func (ic *installContext) cloneDependency(dep domain.Dependency, depName string)
 		return err
 	}
 	return nil
+}
+
+// isUpToDateFromLock reports the memoized locked-install fast-path verdict
+// for dep. The verdict is computed once per run: nothing between the
+// prefetch filter and the sequential loop modifies the module worktree (the
+// fetch only touches the cache, and an install only touches its own module),
+// so a verdict computed by the filter stays valid when the loop consults it.
+func (ic *installContext) isUpToDateFromLock(dep domain.Dependency, depName string) bool {
+	if verdict, ok := ic.fastPathVerdict[dep.Name()]; ok {
+		return verdict
+	}
+	verdict := ic.checkIfUpToDateFromLock(dep, depName)
+	ic.fastPathVerdict[dep.Name()] = verdict
+	return verdict
 }
 
 // checkIfUpToDateFromLock reports whether a locked install can skip a
