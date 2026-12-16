@@ -233,21 +233,21 @@ func TestBaseTracker_NonTTY_StreamsFinalLines(t *testing.T) {
 		DefaultStatus: StatusPending,
 		StatusConfig:  testStatusConfig,
 		Output:        &out,
-		IsFinal: func(s TestStatus) bool {
+		IsFinal:       func(s TestStatus) bool {
 			return s == StatusDone || s == StatusError
 		},
 	})
 
-    if !tr.IsPlain() {
+	if !tr.IsPlain() {
 		t.Fatal("expected plain mode for a non-terminal output")
 	}
 
-    if err := tr.Start(); err != nil {
-            t.Fatalf("Start() failed: %v", err)   
-    }
+	if err := tr.Start(); err != nil {
+		t.Fatalf("Start() failed: %v", err)   
+	}
 
-    tr.UpdateStatus("alpha", StatusRunning, "")
-    if out.Len() != 0 {
+	tr.UpdateStatus("alpha", StatusRunning, "")
+	if out.Len() != 0 {
 		t.Fatalf("expected no output for a non-final status, got %q", out.String())
 	}
 
