@@ -69,17 +69,22 @@ func buildOrderedPackages(pkg *domain.Package, selectedCompiler *compilerselecto
 	// No save here: DoInstall saves boss.json/boss.lock.json once, after
 	// the build, and nothing during the build reads them back from disk.
 	queue := loadOrderGraph(pkg)
-	packageNames := extractPackageNames(pkg)
+	packageNames, withProjects := extractPackageNames(pkg)
 
 	// When quiet mode was already on (e.g. boss install -q), the build must
 	// stay quiet: no build tracker and no reset of quiet mode at the end.
 	wasQuiet := msg.IsQuietMode()
 
-	trackerPtr := initializeBuildTracker(packageNames)
-	if len(packageNames) == 0 {
+	// Only announce (and run) the compile when at least one changed package
+	// actually declares a Delphi project. A package without projects is only
+	// ever reported as skipped, so "Compiling N packages" with nothing to
+	// compile is noise.
+	if len(packageNames) == 0 || withProjects == 0 {
 		msg.Info("📄 No packages to compile.\n")
 		return
 	}
+
+	trackerPtr := initializeBuildTracker(packageNames)
 
 	processPackageQueue(pkg, queue, trackerPtr, selectedCompiler)
 
@@ -89,14 +94,28 @@ func buildOrderedPackages(pkg *domain.Package, selectedCompiler *compilerselecto
 	trackerPtr.Stop()
 }
 
-func extractPackageNames(pkg *domain.Package) []string {
+// extractPackageNames lists the changed packages in build order, and counts
+// how many of them actually declare a Delphi project to compile.
+func extractPackageNames(pkg *domain.Package) ([]string, int) {
 	var packageNames []string
+	withProjects := 0
 	tempQueue := loadOrderGraph(pkg)
 	for !tempQueue.IsEmpty() {
 		node := tempQueue.Dequeue()
 		packageNames = append(packageNames, node.Dep.Name())
+		if packageHasProjects(node.Dep) {
+			withProjects++
+		}
 	}
-	return packageNames
+	return packageNames, withProjects
+}
+
+// packageHasProjects reports whether the module's boss.json declares at
+// least one Delphi project. It mirrors processPackageNode's check.
+func packageHasProjects(dep domain.Dependency) bool {
+	depPath := filepath.Join(paths.ModuleDir(env.GetModulesDir(), dep), consts.FilePackage)
+	dependencyPackage, err := pkgmanager.LoadPackageOther(depPath)
+	return err == nil && len(dependencyPackage.Projects) > 0
 }
 
 func initializeBuildTracker(packageNames []string) *BuildTracker {
