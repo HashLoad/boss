@@ -122,7 +122,7 @@ func moveBptIdentifier() {
 	}
 
 	var exePath = filepath.Join(env.GetModulesDir(), consts.BinFolder, consts.BplIdentifierName)
-	err := os.MkdirAll(filepath.Dir(exePath), 0600)
+	err := os.MkdirAll(filepath.Dir(exePath), 0755) // #nosec G301 -- Standard permissions for shared directory
 	if err != nil {
 		msg.Err("❌ %s", err.Error())
 	}
