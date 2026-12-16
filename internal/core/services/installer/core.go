@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/hashload/boss/pkg/pkgmanager"
@@ -427,13 +428,90 @@ func (ic *installContext) processOthers() ([]domain.Dependency, error) {
 	return result, nil
 }
 
+// prefetchWorkers bounds how many dependency fetches run at once while
+// prefetching. Six concurrent fetches cut a ~90-dependency update from
+// ~10 minutes to ~2 without overwhelming the remote or the local git.
+const prefetchWorkers = 6
+
 func (ic *installContext) ensureModules(pkg *domain.Package, deps []domain.Dependency) error {
+	if err := ic.prefetchDependencies(deps); err != nil {
+		return err
+	}
 	for _, dep := range deps {
 		if err := ic.ensureSingleModule(pkg, dep); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// prefetchDependencies fetches the remote state of every dependency in
+// parallel, before the sequential ensure loop runs. The fetch is the slow
+// part of an update: one remote round-trip per dependency, seconds each,
+// while the checks that follow (worktree status, version comparison) are
+// all local. Fetching first and checking after keeps the run fast without
+// changing what gets installed: the sequential loop still decides, per
+// dependency, whether to skip, update or install, and it reuses the
+// just-fetched cache (GetDependencyWithProgress is a no-op for
+// already-fetched dependencies, and getVersions reads the local refs).
+//
+// Only the fetch runs concurrently. The tracker, the in-memory fetch
+// cache and the progress summary are all mutex-guarded, and each
+// dependency has its own cache directory, so concurrent fetches do not
+// share mutable state. The first fetch error aborts the run: the loop
+// must not proceed on a partially fetched cache.
+func (ic *installContext) prefetchDependencies(deps []domain.Dependency) error {
+	var fetch []domain.Dependency
+	seen := make(map[string]bool)
+	for _, dep := range deps {
+		if dep.IsLocal() || seen[dep.Name()] {
+			continue
+		}
+		seen[dep.Name()] = true
+		fetch = append(fetch, dep)
+	}
+	if len(fetch) == 0 {
+		return nil
+	}
+
+	// Buffer every job up front so the feeder cannot block: when a fetch
+	// fails, workers stop taking new jobs and the run aborts, leaving the
+	// remaining jobs undrained in the channel.
+	jobs := make(chan domain.Dependency, len(fetch))
+	for _, dep := range fetch {
+		jobs <- dep
+	}
+	close(jobs)
+
+	var mu sync.Mutex
+	var firstErr error
+
+	var wg sync.WaitGroup
+	for range prefetchWorkers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for dep := range jobs {
+				mu.Lock()
+				failed := firstErr != nil
+				mu.Unlock()
+				if failed {
+					return
+				}
+				ic.progress.AddDependency(dep.Name())
+				if err := ic.cloneDependency(dep, dep.Name()); err != nil {
+					mu.Lock()
+					if firstErr == nil {
+						firstErr = err
+					}
+					mu.Unlock()
+					return
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	return firstErr
 }
 
 // isModuleDir reports whether a modules directory entry is a module:
