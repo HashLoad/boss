@@ -121,7 +121,7 @@ func DoInstall(config env.ConfigProvider, options InstallOptions, pkg *domain.Pa
 	progress := newInstallProgressTracker(deps, wasQuiet)
 	installContext := newInstallContext(config, pkg, options, progress)
 
-	msg.Info("✨ Installing %d dependencies:\n", len(deps))
+	msg.Info("✨ Installing dependencies:\n")
 
 	startInstallProgress(progress, installContext, wasQuiet)
 
@@ -468,6 +468,12 @@ func (ic *installContext) prefetchDependencies(deps []domain.Dependency) error {
 			continue
 		}
 		seen[dep.Name()] = true
+		// A locked install that is already up to date needs no fetch: the
+		// sequential loop will skip it via the fast path. Fetching it first
+		// would pay the full remote cost on every repeat install.
+		if ic.checkIfUpToDateFromLock(dep, dep.Name()) {
+			continue
+		}
 		fetch = append(fetch, dep)
 	}
 	if len(fetch) == 0 {
