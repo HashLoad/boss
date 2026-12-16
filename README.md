@@ -16,6 +16,8 @@
 [![GitHub contributors][githubContributorsBadge]](https://github.com/HashLoad/boss?tab=readme-ov-file#-code-contributors)
 ![Github Stars][repoStarsBadge]
 
+> 🌐 **Read this in [Português](README.pt-BR.md)**
+
 _Boss_ is an open source dependency manager inspired by [npm](https://www.npmjs.com/) for projects developed in _Delphi_ and _Lazarus_.
 
 [![Boss][telegramBadge]][telegramLink]
@@ -83,8 +85,19 @@ boss install
 
 # Add and install a new dependency
 boss install github.com/HashLoad/horse
+
+# Install quietly: only errors and a final summary are printed
+boss install -q
 ```
 > Aliases: `i`, `add`
+
+While installing, Boss shows a live list of dependencies with their current status (Waiting…, Cloning…, Downloading…, Updating…, Installing…, Installed, Skipped, Failed). When it finishes, it prints a one-line summary:
+```sh
+✅ installed 2 · updated 1 · up to date 1 · failed 0 in 1.2s
+```
+Dependencies already installed at the required version are skipped and counted as `up to date`. Use `-q` / `--quiet` to hide the live list and print only errors and this summary (a `· warnings N` segment is added when there is at least one warning).
+
+Dependencies are installed into flat folders under `modules/` — `modules/<name>`, as in Boss ≤ v3.0.12. When two dependencies share the same folder name, both fall back to their full repository name, and folders installed under the old encoded name are renamed automatically.
 
 #### > logout
 Remove saved credentials for a private repository or registry:
@@ -103,8 +116,13 @@ boss uninstall <dependency>
 Update all installed dependencies to their latest compatible versions:
 ```sh
 boss update
+
+# Update quietly: only errors and a final summary are printed
+boss update -q
 ```
 > Aliases: `up`
+
+Like `install`, it shows the live progress list and prints the same final summary; `-q` / `--quiet` hides the list.
 
 #### > upgrade
 Upgrade the Boss CLI client to the latest version:
@@ -260,6 +278,12 @@ boss completion powershell | Out-String | Invoke-Expression
   ```sh
   boss install -d
   ```
+* **`-q, --quiet`**: Suppress output, print only errors and a final summary (on `install` and `update`):
+  ```sh
+  boss install -q
+  boss update --quiet
+  ```
+  > Note: on `init` and `new`, `--quiet` instead means "without asking questions" — it skips the interactive prompts.
 * **`-h, --help`**: Show help for any command:
   ```sh
   boss --help
