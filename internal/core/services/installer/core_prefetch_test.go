@@ -175,3 +175,33 @@ func TestPrefetchDependencies_SkipsLocalDependencies(t *testing.T) {
 		t.Errorf("expected 1 fetch (local dependency skipped), got %d", calls)
 	}
 }
+
+// TestPrefetchDependencies_SkipsUpToDateDependencies proves the prefetch
+// does not fetch dependencies the locked-install fast path would skip: a
+// repeat install must not pay any remote fetch for modules already checked
+// out at the locked tag.
+func TestPrefetchDependencies_SkipsUpToDateDependencies(t *testing.T) {
+	f := newUpToDateFixture(t)
+	ctx := f.newContext("v1.0.0", true)
+	gitClient := &concurrentFakeGitClient{
+		failOn:  f.dep.Repository,
+		failErr: errors.New("must not fetch an up-to-date dependency"),
+		tags:    []string{"v1.0.0"},
+	}
+	ctx.depManager = NewDependencyManager(
+		env.GlobalConfiguration(),
+		gitClient,
+		NewDependencyCache(),
+		cache.NewCacheService(newCountingFileSystem()),
+	)
+	remote := domain.ParseDependency("example.com/test/dep-remote", "^1.0.0")
+	if err := ctx.prefetchDependencies([]domain.Dependency{f.dep, remote}); err != nil {
+		t.Fatalf("prefetchDependencies() error = %v", err)
+	}
+	gitClient.mu.Lock()
+	calls := gitClient.calls
+	gitClient.mu.Unlock()
+	if calls != 1 {
+		t.Errorf("expected 1 fetch (the remote dependency only), got %d", calls)
+	}
+}

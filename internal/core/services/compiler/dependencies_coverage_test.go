@@ -131,11 +131,11 @@ func TestLoadOrderGraph_TransitiveDependency(t *testing.T) {
 func TestExtractPackageNames(t *testing.T) {
 	t.Chdir(t.TempDir())
 	pkg := coverageTestPackage(t)
-	if names := extractPackageNames(pkg); len(names) != 0 {
+	if names, _ := extractPackageNames(pkg); len(names) != 0 {
 		t.Fatalf("extractPackageNames() with no changes = %v, want empty", names)
 	}
 	coverageMarkChanged(pkg, "github.com/hashload/horse", "github.com/hashload/dataset-serialize")
-	names := extractPackageNames(pkg)
+	names, _ := extractPackageNames(pkg)
 	if len(names) != 2 {
 		t.Fatalf("extractPackageNames() = %v, want 2 names", names)
 	}
