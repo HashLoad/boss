@@ -45,11 +45,20 @@ jobs:
 
       - uses: actions/download-artifact@v8
 
+      - name: Locate boss.exe
+        id: locate
+        shell: pwsh
+        run: |
+          Get-ChildItem -Path artifact -Recurse | Select-Object FullName
+          $exe = Get-ChildItem -Path artifact -Filter boss.exe -Recurse | Select-Object -First 1
+          if (-not $exe) { throw "boss.exe not found under artifact/" }
+          "boss_exe=$($exe.FullName)" >> $env:GITHUB_OUTPUT
+
       - name: Compile .ISS to .EXE Installer
         uses: Minionguyjpro/Inno-Setup-Action@v1.3.0
         env:
           VERSION: ${{ github.ref_name }}
-          BIN_DIR: ${{ github.workspace }}\artifact\boss.exe
+          BIN_DIR: ${{ steps.locate.outputs.boss_exe }}
         with:
           path: ./assets/installer/boss.iss
           options: /O+
