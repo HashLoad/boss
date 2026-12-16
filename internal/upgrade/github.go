@@ -105,6 +105,10 @@ func downloadAsset(asset *github.ReleaseAsset) (*os.File, error) {
 	}
 	defer func() { _ = resp.Body.Close() }()
 
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("failed to download asset: unexpected HTTP status %s", resp.Status)
+	}
+
 	file, err := os.CreateTemp("", "boss")
 	if err != nil {
 		return nil, fmt.Errorf("failed to create temp file: %w", err)
