@@ -69,6 +69,8 @@ type BaseTracker[S comparable] struct {
 	out               io.Writer
 	plain             bool
 	minRenderInterval time.Duration
+	isFinal           func(S) bool
+	printed           map[string]bool
 	lastRender        time.Time
 	lastContent       string
 	pendingRender     bool
