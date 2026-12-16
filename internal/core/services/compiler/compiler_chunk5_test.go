@@ -449,7 +449,7 @@ func TestChunk5BuildOrderedPackages_NoBossJSON(t *testing.T) {
 	pkg := coverageTestPackage(t)
 	coverageMarkChanged(pkg, "github.com/hashload/horse")
 
-	buildOrderedPackages(pkg, nil)
+	buildOrderedPackages(pkg, nil, buildDependencyGraph(pkg))
 
 	locked := pkg.Lock.GetInstalled(chunk5HorseDep())
 	if locked.Changed {
@@ -465,7 +465,7 @@ func TestChunk5BuildOrderedPackages_NoProjects(t *testing.T) {
 	chunk5WriteModule(t, projDir, chunk5HorseDep(),
 		`{"name":"horse","version":"1.0.0","projects":[]}`)
 
-	buildOrderedPackages(pkg, nil)
+	buildOrderedPackages(pkg, nil, buildDependencyGraph(pkg))
 
 	locked := pkg.Lock.GetInstalled(chunk5HorseDep())
 	if locked.Changed {
