@@ -478,8 +478,10 @@ func newUpToDateFixture(t *testing.T) *upToDateFixture {
 	}
 	commit := func(message string) plumbing.Hash {
 		t.Helper()
-		if _, err := wt.Add("unit.pas"); err != nil {
-			t.Fatalf("Add() error = %v", err)
+		for _, name := range []string{"unit.pas", "boss.json", "README.md"} {
+			if _, err := wt.Add(name); err != nil {
+				t.Fatalf("Add(%s) error = %v", name, err)
+			}
 		}
 		hash, err := wt.Commit(message, &goGit.CommitOptions{
 			Author: &object.Signature{Name: "test", Email: "test@example.com", When: time.Now()},
@@ -490,7 +492,12 @@ func newUpToDateFixture(t *testing.T) *upToDateFixture {
 		return hash
 	}
 
+	// The module declares a mainsrc and carries a file outside it, so a
+	// subtest can simulate the post-install prune (issue #150) by
+	// deleting that file from the worktree.
 	writeFile("unit.pas", "unit one;\n")
+	writeFile("boss.json", "{\"mainsrc\": \"./src\"}\n")
+	writeFile("README.md", "# test\n")
 	commitV1 := commit("v1.0.0")
 	if _, err := repo.CreateTag("v1.0.0", commitV1, nil); err != nil {
 		t.Fatalf("CreateTag(v1.0.0) error = %v", err)
@@ -585,6 +592,22 @@ func TestCheckIfUpToDateFromLock(t *testing.T) {
 		ctx := f.newContext("", true)
 		if ctx.checkIfUpToDateFromLock(dep, dep.Name()) {
 			t.Error("checkIfUpToDateFromLock() should not skip a dependency missing from the lock")
+		}
+	})
+
+	t.Run("pruned files outside mainsrc still take the fast path", func(t *testing.T) {
+		ctx := f.newContext("v1.0.0", true)
+		// Simulate the post-install prune (issue #150): a file outside
+		// mainsrc is deleted from the worktree without a commit, so git
+		// keeps reporting it as deleted and the strict clean check fails.
+		readmePath := filepath.Join(f.depDir, "README.md")
+		if err := os.Remove(readmePath); err != nil {
+			t.Fatalf("Remove(README.md) error = %v", err)
+		}
+		defer func() { _ = os.WriteFile(readmePath, []byte("# test\n"), 0644) }()
+
+		if !ctx.checkIfUpToDateFromLock(dep, dep.Name()) {
+			t.Error("checkIfUpToDateFromLock() should ignore pruned files outside mainsrc")
 		}
 	})
 }
