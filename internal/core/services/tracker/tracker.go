@@ -422,6 +422,11 @@ func (bt *BaseTracker[S]) printFinalLines() {
 		if !ok || progress == nil {
 			continue
 		}
+		// Items whose final line was already streamed when they
+		// completed are not printed again.
+		if bt.printed[name] {
+			continue
+		}
 		// Best-effort final output: there is nowhere to report a write
 		// error once the run is over.
 		_, _ = fmt.Fprintln(bt.out, bt.formatStatusPlain(progress))
