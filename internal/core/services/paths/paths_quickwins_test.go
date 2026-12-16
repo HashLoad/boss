@@ -14,12 +14,11 @@ import (
 // TestEnsureCleanModulesDir_QuickWins_RemovesStrayRegularFile covers the
 // stray-regular-file branch of EnsureCleanModulesDir.
 //
-// NOTE: as written, the removal uses the bare file name
+// NOTE: the removal used to use the bare file name
 // (os.Remove(info.Name())) instead of the path inside the modules dir,
-// so it targets the working directory rather than modules/ and the stray
-// file survives. This test pins the current behavior; if that call is
-// ever fixed to join the modules dir, the assertion below must change to
-// expect the file gone.
+// so it targeted the working directory rather than modules/ and the stray
+// file survived. Fixed by #344: the removal now joins the modules dir,
+// so the stray file is gone.
 func TestEnsureCleanModulesDir_QuickWins_RemovesStrayRegularFile(t *testing.T) {
 	tempDir := t.TempDir()
 
@@ -54,10 +53,10 @@ func TestEnsureCleanModulesDir_QuickWins_RemovesStrayRegularFile(t *testing.T) {
 	if _, err := os.Stat(keptDepDir); os.IsNotExist(err) {
 		t.Error("EnsureCleanModulesDir() should keep the current dependency directory")
 	}
-	// See the NOTE above: the removal targets the working directory,
-	// not the modules dir, so the stray file is still there.
-	if _, err := os.Stat(strayFile); os.IsNotExist(err) {
-		t.Error("EnsureCleanModulesDir() unexpectedly removed the stray file (removal path changed?)")
+	// See the NOTE above: since #344 the removal targets the modules dir,
+	// so the stray file is gone.
+	if _, err := os.Stat(strayFile); err == nil {
+		t.Error("EnsureCleanModulesDir() should remove the stray file from the modules dir")
 	}
 }
 

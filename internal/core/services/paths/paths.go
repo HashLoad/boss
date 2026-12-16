@@ -68,7 +68,7 @@ func EnsureCleanModulesDir(dependencies []domain.Dependency, lock domain.Package
 		// file: removing it is the cleanAll branch's job below, which
 		// removes the link itself, never its target.
 		if info.Type().IsRegular() {
-			err = os.Remove(info.Name())
+			err = os.Remove(filepath.Join(cacheDir, info.Name()))
 			if err != nil {
 				msg.Debug("Failed to remove file %s: %v", info.Name(), err)
 			}
