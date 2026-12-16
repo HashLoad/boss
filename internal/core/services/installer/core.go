@@ -491,27 +491,34 @@ func (ic *installContext) prefetchDependencies(deps []domain.Dependency) error {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			for dep := range jobs {
-				mu.Lock()
-				failed := firstErr != nil
-				mu.Unlock()
-				if failed {
-					return
-				}
-				ic.progress.AddDependency(dep.Name())
-				if err := ic.cloneDependency(dep, dep.Name()); err != nil {
-					mu.Lock()
-					if firstErr == nil {
-						firstErr = err
-					}
-					mu.Unlock()
-					return
-				}
-			}
+			ic.prefetchWorker(jobs, &mu, &firstErr)
 		}()
 	}
 	wg.Wait()
 	return firstErr
+}
+
+// prefetchWorker drains fetch jobs until the channel closes or a fetch
+// fails. The first error is recorded in firstErr and stops the remaining
+// workers: the run must not proceed on a partially fetched cache.
+func (ic *installContext) prefetchWorker(jobs <-chan domain.Dependency, mu *sync.Mutex, firstErr *error) {
+	for dep := range jobs {
+		mu.Lock()
+		failed := *firstErr != nil
+		mu.Unlock()
+		if failed {
+			return
+		}
+		ic.progress.AddDependency(dep.Name())
+		if err := ic.cloneDependency(dep, dep.Name()); err != nil {
+			mu.Lock()
+			if *firstErr == nil {
+				*firstErr = err
+			}
+			mu.Unlock()
+			return
+		}
+	}
 }
 
 // isModuleDir reports whether a modules directory entry is a module:

@@ -88,6 +88,8 @@ var _ ports.GitClient = (*concurrentFakeGitClient)(nil)
 // newPrefetchTestContext builds an install context whose dependency
 // manager fetches through the given fake git client, with a Null-backed
 // progress tracker so the test produces no terminal output.
+//
+//nolint:staticcheck // NewDependencyManager takes the deprecated GitClient, so the test context must name it to inject the fake.
 func newPrefetchTestContext(t *testing.T, gitClient ports.GitClient) *installContext {
 	t.Helper()
 	pkg := &domain.Package{
