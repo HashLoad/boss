@@ -52,7 +52,9 @@ type ItemProgress[S comparable] struct {
 // When stdout is not a terminal (pipe, file, CI log), the area printer is
 // not started: every rewrite would otherwise become new lines in the log.
 // Instead the tracker only records state and Stop prints one plain line per
-// item with its final result.
+// item with its final result — unless Config.IsFinal is set, in which case
+// each item's final line is printed as soon as it reaches a final status,
+// so plain-mode output still shows progress while the work runs.
 type BaseTracker[S comparable] struct {
 	items         map[string]*ItemProgress[S]
 	area          *pterm.AreaPrinter
