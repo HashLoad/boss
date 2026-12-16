@@ -750,7 +750,12 @@ func (ic *installContext) checkIfUpToDateFromLock(dep domain.Dependency, depName
 		return false
 	}
 
-	if head.Hash() != tagCommit || !status.IsClean() {
+	// A pruned module is never strictly clean: git keeps reporting its
+	// non-mainsrc files as deleted (issue #150). The slow path already
+	// ignores those deletions; the fast path must do the same, or it never
+	// applies to pruned dependencies and every install pays a full remote
+	// fetch before skipping them.
+	if head.Hash() != tagCommit || !git.IsCleanIgnoringPrunedFiles(status, dep) {
 		return false
 	}
 	if domain.NeedsVersionUpdate(locked.Version, tag.Name().Short()) {
