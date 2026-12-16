@@ -113,7 +113,7 @@ func DoInstall(config env.ConfigProvider, options InstallOptions, pkg *domain.Pa
 	deps := collectDependenciesToInstall(pkg, options.Args)
 
 	if len(deps) == 0 {
-		reportNoDependencies(quiet)
+		reportNoDependencies(quiet, options.Silent)
 		return nil
 	}
 
