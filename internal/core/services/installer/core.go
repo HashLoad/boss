@@ -113,7 +113,7 @@ func DoInstall(config env.ConfigProvider, options InstallOptions, pkg *domain.Pa
 	deps := collectDependenciesToInstall(pkg, options.Args)
 
 	if len(deps) == 0 {
-		reportNoDependencies(quiet)
+		reportNoDependencies(quiet, options.Silent)
 		return nil
 	}
 
@@ -138,7 +138,11 @@ func DoInstall(config env.ConfigProvider, options InstallOptions, pkg *domain.Pa
 }
 
 // reportNoDependencies reports that there is nothing to install.
-func reportNoDependencies(quiet bool) {
+// Silent mode prints nothing at all.
+func reportNoDependencies(quiet, silent bool) {
+	if silent {
+		return
+	}
 	if quiet {
 		msg.SetQuietMode(false)
 		msg.Success("✅ No dependencies to install")
@@ -268,8 +272,12 @@ func (ic *installContext) addDeferredMessagef(format string, args ...any) {
 // printSummary prints the one-line npm-style summary with the final counts
 // and total time. It replaces the old generic success line, so a successful
 // run prints exactly one closing line. The summary is printed even in quiet
-// mode: it is the only output quiet mode keeps.
+// mode: it is the only output quiet mode keeps. Silent mode skips it
+// entirely: a housekeeping install prints nothing at all.
 func (ic *installContext) printSummary(start time.Time) {
+	if ic.options.Silent {
+		return
+	}
 	wasQuiet := msg.IsQuietMode()
 	msg.SetQuietMode(false)
 	msg.Success("%s", ic.progress.FormatSummary(time.Since(start)))

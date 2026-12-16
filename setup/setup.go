@@ -104,11 +104,14 @@ func installModules(modules []string) {
 	if !internalModulesReinstalled {
 		// The startup install of internal modules runs quietly: it is
 		// housekeeping for every command, not something the user asked for.
+		// Silent suppresses the final summary too, so the install prints
+		// nothing at all.
 		installer.GlobalInstall(env.GlobalConfiguration(), installer.InstallOptions{
 			Args:          modules,
 			LockedVersion: false,
 			NoSave:        false,
 			Quiet:         true,
+			Silent:        true,
 		}, pkg)
 	}
 	moveBptIdentifier()
