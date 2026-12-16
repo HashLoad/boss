@@ -33,13 +33,11 @@ func (a *ArtifactService) movePath(oldPath string, newPath string) {
 	var hasError = false
 	if err == nil {
 		for _, entry := range entries {
-			if !entry.IsDir() {
-				oldFile := filepath.Join(oldPath, entry.Name())
-				newFile := filepath.Join(newPath, entry.Name())
-				err = a.fs.Rename(oldFile, newFile)
-				if err != nil {
-					hasError = true
-				}
+			oldFile := filepath.Join(oldPath, entry.Name())
+			newFile := filepath.Join(newPath, entry.Name())
+			err = a.fs.Rename(oldFile, newFile)
+			if err != nil {
+				hasError = true
 			}
 		}
 	}
