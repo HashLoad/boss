@@ -49,9 +49,9 @@ jobs:
         id: locate
         shell: pwsh
         run: |
-          Get-ChildItem -Path artifact -Recurse | Select-Object FullName
-          $exe = Get-ChildItem -Path artifact -Filter boss.exe -Recurse | Select-Object -First 1
-          if (-not $exe) { throw "boss.exe not found under artifact/" }
+          Get-ChildItem -Path $env:GITHUB_WORKSPACE -Recurse -File | Select-Object FullName
+          $exe = Get-ChildItem -Path $env:GITHUB_WORKSPACE -Filter boss.exe -Recurse -File | Select-Object -First 1
+          if (-not $exe) { throw "boss.exe not found in workspace" }
           "boss_exe=$($exe.FullName)" >> $env:GITHUB_OUTPUT
 
       - name: Compile .ISS to .EXE Installer
