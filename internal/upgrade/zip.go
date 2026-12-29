@@ -16,11 +16,23 @@ import (
 // maxBinarySize is the largest decompressed boss binary the updater accepts.
 // It guards the self-update against decompression bombs (gosec G110 / CWE-409):
 // a hostile release archive could otherwise expand to gigabytes in memory.
-// The boss binary is around 20MB, so 100MiB leaves ample headroom. It is a
-// variable rather than a constant so tests can lower it. It is int64 so the
-// limit can be compared with tar header sizes and reader limits without
+// The boss binary is around 20MB, so 100MiB leaves ample headroom. It is int64
+// so the limit can be compared with tar header sizes and reader limits without
 // integer conversions (gosec G115).
-var maxBinarySize int64 = 100 << 20 // 100 MiB
+const maxBinarySize int64 = 100 << 20 // 100 MiB
+
+// readLimited reads all of r, limiting the read to limit+1 bytes, and rejects
+// the data if it exceeds limit instead of silently truncating it.
+func readLimited(r io.Reader, limit int64, what string) ([]byte, error) {
+	data, err := io.ReadAll(io.LimitReader(r, limit+1))
+	if err != nil {
+		return nil, fmt.Errorf("failed to read %s: %w", what, err)
+	}
+	if int64(len(data)) > limit {
+		return nil, fmt.Errorf("%s exceeds maximum size of %d bytes", what, limit)
+	}
+	return data, nil
+}
 
 // getAssetFromFile returns the asset from the file.
 func getAssetFromFile(file *os.File, assetName string) ([]byte, error) {
@@ -60,18 +72,7 @@ func readFileFromZip(file *os.File, assetName string, stat os.FileInfo) ([]byte,
 			}
 			defer func() { _ = rc.Close() }()
 
-			// LimitReader bounds the decompressed read; the length check
-			// below rejects the archive if the binary is larger than the
-			// limit instead of silently truncating it.
-			data, err := io.ReadAll(io.LimitReader(rc, maxBinarySize+1))
-			if err != nil {
-				return nil, fmt.Errorf("failed to read binary from zip: %w", err)
-			}
-			if int64(len(data)) > maxBinarySize {
-				return nil, fmt.Errorf("binary in zip exceeds maximum size of %d bytes", maxBinarySize)
-			}
-
-			return data, nil
+			return readLimited(rc, maxBinarySize, "binary in zip")
 		}
 	}
 
@@ -102,18 +103,7 @@ func readFileFromTargz(file *os.File, assetName string) ([]byte, error) {
 				return nil, fmt.Errorf("binary in tar.gz exceeds maximum size of %d bytes", maxBinarySize)
 			}
 
-			// LimitReader bounds the decompressed read; the length check
-			// below rejects the archive if the binary is larger than the
-			// limit instead of silently truncating it.
-			data, err := io.ReadAll(io.LimitReader(tarReader, maxBinarySize+1))
-			if err != nil {
-				return nil, fmt.Errorf("failed to read binary from tar.gz: %w", err)
-			}
-			if int64(len(data)) > maxBinarySize {
-				return nil, fmt.Errorf("binary in tar.gz exceeds maximum size of %d bytes", maxBinarySize)
-			}
-
-			return data, nil
+			return readLimited(tarReader, maxBinarySize, "binary in tar.gz")
 		}
 	}
 

@@ -5,8 +5,10 @@ import (
 	"archive/tar"
 	"archive/zip"
 	"compress/gzip"
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -193,57 +195,35 @@ func TestReadFileFromTargz_ValidTargz(t *testing.T) {
 	}
 }
 
-// TestReadFileFromZip_BinaryTooLarge tests that an oversized binary in a zip
-// is rejected instead of being read into memory (decompression bomb guard).
-func TestReadFileFromZip_BinaryTooLarge(t *testing.T) {
-	oldMax := maxBinarySize
-	maxBinarySize = 4 // smaller than "test content" (12 bytes)
-	t.Cleanup(func() { maxBinarySize = oldMax })
+// errReader is a reader that always fails, used to test read error handling.
+type errReader struct{}
 
-	tempDir := t.TempDir()
-	zipPath := filepath.Join(tempDir, "test.zip")
+func (errReader) Read([]byte) (int, error) { return 0, errors.New("read error") }
 
-	zipFile, err := os.Create(zipPath)
+// TestReadLimited tests the size-limited read used against decompression bombs.
+func TestReadLimited(t *testing.T) {
+	content, err := readLimited(strings.NewReader("test content"), 100, "test data")
 	if err != nil {
-		t.Fatalf("Failed to create zip file: %v", err)
+		t.Fatalf("readLimited() error: %v", err)
+	}
+	if string(content) != "test content" {
+		t.Errorf("readLimited() content mismatch: got %s, want %s", content, "test content")
 	}
 
-	w := zip.NewWriter(zipFile)
-	f, err := w.Create(binaryName())
-	if err != nil {
-		t.Fatalf("Failed to create file in zip: %v", err)
-	}
-	_, err = f.Write([]byte("test content"))
-	if err != nil {
-		t.Fatalf("Failed to write to zip: %v", err)
-	}
-	w.Close()
-	zipFile.Close()
-
-	file, err := os.Open(zipPath)
-	if err != nil {
-		t.Fatalf("Failed to open zip: %v", err)
-	}
-	defer file.Close()
-
-	stat, err := file.Stat()
-	if err != nil {
-		t.Fatalf("Failed to stat file: %v", err)
-	}
-
-	_, err = readFileFromZip(file, "test.zip", stat)
+	_, err = readLimited(strings.NewReader("test content"), 4, "test data")
 	if err == nil {
-		t.Error("readFileFromZip() should return error when binary exceeds maximum size")
+		t.Error("readLimited() should return error when data exceeds the limit")
+	}
+
+	_, err = readLimited(errReader{}, 100, "test data")
+	if err == nil {
+		t.Error("readLimited() should return error when the read fails")
 	}
 }
 
-// TestReadFileFromTargz_BinaryTooLarge tests that an oversized binary in a
-// tar.gz is rejected instead of being read into memory (decompression bomb guard).
+// TestReadFileFromTargz_BinaryTooLarge tests that a tar.gz entry whose declared
+// size exceeds the limit is rejected without reading its body.
 func TestReadFileFromTargz_BinaryTooLarge(t *testing.T) {
-	oldMax := maxBinarySize
-	maxBinarySize = 4 // smaller than "test content" (12 bytes)
-	t.Cleanup(func() { maxBinarySize = oldMax })
-
 	tempDir := t.TempDir()
 	tarPath := filepath.Join(tempDir, "test.tar.gz")
 
@@ -252,24 +232,24 @@ func TestReadFileFromTargz_BinaryTooLarge(t *testing.T) {
 		t.Fatalf("Failed to create tar.gz file: %v", err)
 	}
 
-	expectedContent := []byte("test content")
-
 	gzipWriter := gzip.NewWriter(tarFile)
 	tarWriter := tar.NewWriter(gzipWriter)
 	err = tarWriter.WriteHeader(&tar.Header{
 		Name: binaryName(),
 		Mode: 0o755,
-		Size: int64(len(expectedContent)),
+		Size: maxBinarySize + 1,
 	})
 	if err != nil {
 		t.Fatalf("Failed to write tar header: %v", err)
 	}
-	_, err = tarWriter.Write(expectedContent)
+	_, err = tarWriter.Write([]byte("test content"))
 	if err != nil {
 		t.Fatalf("Failed to write to tar.gz: %v", err)
 	}
-	tarWriter.Close()
-	gzipWriter.Close()
+	// Closing fails because the declared size was not fully written; the
+	// header was already flushed, which is all this test needs.
+	_ = tarWriter.Close()
+	_ = gzipWriter.Close()
 	tarFile.Close()
 
 	file, err := os.Open(tarPath)
